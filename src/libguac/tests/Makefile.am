@@ -42,6 +42,7 @@ test_libguac_SOURCES =               \
     client/buffer_pool.c             \
     client/layer_pool.c              \
     client/owner.c                   \
+    display/resize.c                 \
     fifo/fifo.c                      \
     file/openat.c                    \
     flag/flag.c                      \
