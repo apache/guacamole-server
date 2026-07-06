@@ -1444,6 +1444,38 @@ AM_COND_IF([ENABLE_TELNET],
 AC_SUBST(TELNET_LIBS)
 
 #
+# FreeIPMI (libipmiconsole + libfreeipmi)
+#
+
+have_freeipmi=disabled
+IPMI_LIBS=
+IPMI_CFLAGS=
+AC_ARG_WITH([ipmi],
+            [AS_HELP_STRING([--with-ipmi],
+                            [support IPMI Serial-over-LAN @<:@default=check@:>@])],
+            [],
+            [with_ipmi=check])
+
+if test "x$with_ipmi" != "xno"
+then
+    have_freeipmi=yes
+
+    # The SOL console is driven by libipmiconsole, while chassis power
+    # management is driven by libfreeipmi.
+    AC_CHECK_HEADER([ipmiconsole.h],, [have_freeipmi=no])
+    AC_CHECK_LIB([ipmiconsole], [ipmiconsole_ctx_create],
+                 [IPMI_LIBS="$IPMI_LIBS -lipmiconsole"], [have_freeipmi=no])
+    AC_CHECK_LIB([freeipmi], [ipmi_ctx_create],
+                 [IPMI_LIBS="$IPMI_LIBS -lfreeipmi"], [have_freeipmi=no])
+fi
+
+AM_CONDITIONAL([ENABLE_IPMI], [test "x${have_freeipmi}" = "xyes" \
+                                 -a "x${have_terminal}" = "xyes"])
+
+AC_SUBST(IPMI_CFLAGS)
+AC_SUBST(IPMI_LIBS)
+
+#
 # libwebp
 #
 
@@ -1631,6 +1663,7 @@ AC_CONFIG_FILES([Makefile
                  src/protocols/spice/tests/Makefile
                  src/protocols/ssh/Makefile
                  src/protocols/telnet/Makefile
+                 src/protocols/ipmi/Makefile
                  src/protocols/vnc/Makefile])
 AC_OUTPUT
 
@@ -1644,6 +1677,7 @@ AM_COND_IF([ENABLE_SSH],        [build_ssh=yes],        [build_ssh=no])
 AM_COND_IF([ENABLE_SERIAL],     [build_serial=yes],     [build_serial=no])
 AM_COND_IF([ENABLE_SPICE],      [build_spice=yes],      [build_spice=no])
 AM_COND_IF([ENABLE_TELNET],     [build_telnet=yes],     [build_telnet=no])
+AM_COND_IF([ENABLE_IPMI],       [build_ipmi=yes],       [build_ipmi=no])
 AM_COND_IF([ENABLE_VNC],        [build_vnc=yes],        [build_vnc=no])
 
 #
@@ -1693,6 +1727,7 @@ $PACKAGE_NAME version $PACKAGE_VERSION
      libssl .............. ${have_ssl}
      libswscale .......... ${have_libswscale}
      libtelnet ........... ${have_libtelnet}
+     freeipmi ............ ${have_freeipmi}
      libVNCServer ........ ${have_libvncserver}
      spice-gtk ........... ${have_spice}
      libphodav ........... ${have_phodav}
@@ -1711,6 +1746,7 @@ $PACKAGE_NAME version $PACKAGE_VERSION
       RFC2217 (serial) .... ${build_telnet}
       SPICE ............... ${build_spice}
       Telnet .............. ${build_telnet}
+      IPMI ................ ${build_ipmi}
       VNC ................. ${build_vnc}
 
    Services / tools:
