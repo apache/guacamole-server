@@ -26,6 +26,8 @@
 AUTOMAKE_OPTIONS = foreign
 ACLOCAL_AMFLAGS = -I m4
 
+SUBDIRS = . tests
+
 lib_LTLIBRARIES = libguac-client-ipmi.la
 
 libguac_client_ipmi_la_SOURCES = \
