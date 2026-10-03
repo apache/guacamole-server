@@ -43,6 +43,7 @@ test_libguac_SOURCES =               \
     client/layer_pool.c              \
     client/owner.c                   \
     display/plan_combine.c           \
+    encode/png.c                     \
     fifo/fifo.c                      \
     file/openat.c                    \
     flag/flag.c                      \
@@ -87,6 +88,7 @@ test_libguac_CFLAGS =       \
 
 test_libguac_LDADD = \
     @CUNIT_LIBS@     \
+    @CAIRO_LIBS@     \
     @LIBGUAC_LTLIB@
 
 #
