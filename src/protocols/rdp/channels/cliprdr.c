@@ -553,8 +553,8 @@ static UINT guac_rdp_cliprdr_format_data_response(CliprdrClientContext* cliprdr,
  *     Event-specific arguments, mainly the name of the channel, and a
  *     reference to the associated plugin loaded for that channel by FreeRDP.
  */
-static void guac_rdp_cliprdr_channel_connected(rdpContext* context,
-        ChannelConnectedEventArgs* args) {
+static void guac_rdp_cliprdr_channel_connected(void* context,
+        GUAC_RDP_CHANNEL_EVENT_CONST ChannelConnectedEventArgs* args) {
 
     guac_client* client = ((rdp_freerdp_context*) context)->client;
     guac_rdp_client* rdp_client = (guac_rdp_client*) client->data;
@@ -606,8 +606,8 @@ static void guac_rdp_cliprdr_channel_connected(rdpContext* context,
  *     Event-specific arguments, mainly the name of the channel, and a
  *     reference to the associated plugin loaded for that channel by FreeRDP.
  */
-static void guac_rdp_cliprdr_channel_disconnected(rdpContext* context,
-        ChannelDisconnectedEventArgs* args) {
+static void guac_rdp_cliprdr_channel_disconnected(void* context,
+        GUAC_RDP_CHANNEL_EVENT_CONST ChannelDisconnectedEventArgs* args) {
 
     guac_client* client = ((rdp_freerdp_context*) context)->client;
     guac_rdp_client* rdp_client = (guac_rdp_client*) client->data;
@@ -657,11 +657,11 @@ void guac_rdp_clipboard_load_plugin(guac_rdp_clipboard* clipboard,
 
     /* Complete RDP side of initialization when channel is connected */
     PubSub_SubscribeChannelConnected(context->pubSub,
-            (pChannelConnectedEventHandler) guac_rdp_cliprdr_channel_connected);
+            guac_rdp_cliprdr_channel_connected);
 
     /* Clean up any RDP-specific resources when channel is disconnected */
     PubSub_SubscribeChannelDisconnected(context->pubSub,
-            (pChannelDisconnectedEventHandler) guac_rdp_cliprdr_channel_disconnected);
+            guac_rdp_cliprdr_channel_disconnected);
 
     guac_client_log(clipboard->client, GUAC_LOG_DEBUG, "Support for CLIPRDR "
             "(clipboard redirection) registered. Awaiting channel "

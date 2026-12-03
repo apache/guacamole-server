@@ -142,7 +142,7 @@ static int guac_rdp_join_pending_handler(guac_client* client) {
 
 }
 
-int guac_client_init(guac_client* client, int argc, char** argv) {
+int guac_client_init(guac_client* client) {
 
     /* Automatically set HOME environment variable if unset (FreeRDP's
      * initialization process will fail within freerdp_settings_new() if this

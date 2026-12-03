@@ -49,9 +49,10 @@
  *     Event-specific arguments, mainly the name of the channel, and a
  *     reference to the associated plugin loaded for that channel by FreeRDP.
  */
-static void guac_rdp_rdpgfx_channel_connected(rdpContext* context,
-        ChannelConnectedEventArgs* args) {
+static void guac_rdp_rdpgfx_channel_connected(void* context,
+        GUAC_RDP_CHANNEL_EVENT_CONST ChannelConnectedEventArgs* args) {
 
+    rdpContext* rdp_context = (rdpContext*) context;
     guac_client* client = ((rdp_freerdp_context*) context)->client;
 
     /* Ignore connection event if it's not for the RDPGFX channel */
@@ -60,7 +61,7 @@ static void guac_rdp_rdpgfx_channel_connected(rdpContext* context,
 
     /* Init GDI-backed support for the Graphics Pipeline */
     RdpgfxClientContext* rdpgfx = (RdpgfxClientContext*) args->pInterface;
-    rdpGdi* gdi = context->gdi;
+    rdpGdi* gdi = rdp_context->gdi;
 
     if (!gdi_graphics_pipeline_init(gdi, rdpgfx))
         guac_client_log(client, GUAC_LOG_WARNING, "Rendering backend for RDPGFX "
@@ -87,9 +88,10 @@ static void guac_rdp_rdpgfx_channel_connected(rdpContext* context,
  *     Event-specific arguments, mainly the name of the channel, and a
  *     reference to the associated plugin loaded for that channel by FreeRDP.
  */
-static void guac_rdp_rdpgfx_channel_disconnected(rdpContext* context,
-        ChannelDisconnectedEventArgs* args) {
+static void guac_rdp_rdpgfx_channel_disconnected(void* context,
+        GUAC_RDP_CHANNEL_EVENT_CONST ChannelDisconnectedEventArgs* args) {
 
+    rdpContext* rdp_context = (rdpContext*) context;
     guac_client* client = ((rdp_freerdp_context*) context)->client;
 
     /* Ignore disconnection event if it's not for the RDPGFX channel */
@@ -98,7 +100,7 @@ static void guac_rdp_rdpgfx_channel_disconnected(rdpContext* context,
 
     /* Un-init GDI-backed support for the Graphics Pipeline */
     RdpgfxClientContext* rdpgfx = (RdpgfxClientContext*) args->pInterface;
-    rdpGdi* gdi = context->gdi;
+    rdpGdi* gdi = rdp_context->gdi;
     gdi_graphics_pipeline_uninit(gdi, rdpgfx);
 
     guac_client_log(client, GUAC_LOG_DEBUG, "RDPGFX channel support unloaded.");
@@ -109,11 +111,11 @@ void guac_rdp_rdpgfx_load_plugin(rdpContext* context) {
 
     /* Subscribe to and handle channel connected events */
     PubSub_SubscribeChannelConnected(context->pubSub,
-        (pChannelConnectedEventHandler) guac_rdp_rdpgfx_channel_connected);
+        guac_rdp_rdpgfx_channel_connected);
 
     /* Subscribe to and handle channel disconnected events */
     PubSub_SubscribeChannelDisconnected(context->pubSub,
-        (pChannelDisconnectedEventHandler) guac_rdp_rdpgfx_channel_disconnected);
+        guac_rdp_rdpgfx_channel_disconnected);
 
     /* Add "rdpgfx" channel */
     guac_freerdp_dynamic_channel_collection_add(context->settings, "rdpgfx", NULL);
