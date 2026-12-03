@@ -295,9 +295,10 @@ static BOOL guac_rdp_rail_window_update(rdpContext* context,
  *     Event-specific arguments, mainly the name of the channel, and a
  *     reference to the associated plugin loaded for that channel by FreeRDP.
  */
-static void guac_rdp_rail_channel_connected(rdpContext* context,
-        ChannelConnectedEventArgs* args) {
+static void guac_rdp_rail_channel_connected(void* context,
+        GUAC_RDP_CHANNEL_EVENT_CONST ChannelConnectedEventArgs* args) {
 
+    rdpContext* rdp_context = (rdpContext*) context;
     guac_client* client = ((rdp_freerdp_context*) context)->client;
     guac_rdp_client* rdp_client = (guac_rdp_client*) client->data;
 
@@ -316,7 +317,7 @@ static void guac_rdp_rail_channel_connected(rdpContext* context,
     rail->ServerExecuteResult = guac_rdp_rail_execute_result;
     rail->ServerHandshake = guac_rdp_rail_handshake;
     rail->ServerHandshakeEx = guac_rdp_rail_handshake_ex;
-    context->update->window->WindowUpdate = guac_rdp_rail_window_update;
+    rdp_context->update->window->WindowUpdate = guac_rdp_rail_window_update;
 
     guac_client_log(client, GUAC_LOG_DEBUG, "RAIL (RemoteApp) channel "
             "connected.");
@@ -339,7 +340,7 @@ void guac_rdp_rail_load_plugin(rdpContext* context) {
 
     /* Complete RDP side of initialization when channel is connected */
     PubSub_SubscribeChannelConnected(context->pubSub,
-            (pChannelConnectedEventHandler) guac_rdp_rail_channel_connected);
+            guac_rdp_rail_channel_connected);
 
     guac_client_log(client, GUAC_LOG_DEBUG, "Support for RAIL (RemoteApp) "
             "registered. Awaiting channel connection.");
