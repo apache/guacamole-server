@@ -74,9 +74,10 @@ void guac_rdp_disp_free(guac_rdp_disp* disp) {
  *     Event-specific arguments, mainly the name of the channel, and a
  *     reference to the associated plugin loaded for that channel by FreeRDP.
  */
-static void guac_rdp_disp_channel_connected(rdpContext* context,
-        ChannelConnectedEventArgs* args) {
+static void guac_rdp_disp_channel_connected(void* context,
+        GUAC_RDP_CHANNEL_EVENT_CONST ChannelConnectedEventArgs* args) {
 
+    rdpContext* rdp_context = (rdpContext*) context;
     guac_client* client = ((rdp_freerdp_context*) context)->client;
     guac_rdp_client* rdp_client = (guac_rdp_client*) client->data;
     guac_rdp_disp* guac_disp = rdp_client->disp;
@@ -87,8 +88,8 @@ static void guac_rdp_disp_channel_connected(rdpContext* context,
 
     /* Init module with current display size */
     guac_rdp_disp_set_size(guac_disp, rdp_client->settings,
-            context->instance, guac_rdp_get_width(context->instance),
-            guac_rdp_get_height(context->instance));
+            rdp_context->instance, guac_rdp_get_width(rdp_context->instance),
+            guac_rdp_get_height(rdp_context->instance));
 
     /* Store reference to the display update plugin once it's connected */
     DispClientContext* disp = (DispClientContext*) args->pInterface;
@@ -116,8 +117,8 @@ static void guac_rdp_disp_channel_connected(rdpContext* context,
  *     Event-specific arguments, mainly the name of the channel, and a
  *     reference to the associated plugin loaded for that channel by FreeRDP.
  */
-static void guac_rdp_disp_channel_disconnected(rdpContext* context,
-        ChannelDisconnectedEventArgs* args) {
+static void guac_rdp_disp_channel_disconnected(void* context,
+        GUAC_RDP_CHANNEL_EVENT_CONST ChannelDisconnectedEventArgs* args) {
 
     guac_client* client = ((rdp_freerdp_context*) context)->client;
     guac_rdp_client* rdp_client = (guac_rdp_client*) client->data;
@@ -139,11 +140,11 @@ void guac_rdp_disp_load_plugin(rdpContext* context) {
 
     /* Subscribe to and handle channel connected events */
     PubSub_SubscribeChannelConnected(context->pubSub,
-        (pChannelConnectedEventHandler) guac_rdp_disp_channel_connected);
+        guac_rdp_disp_channel_connected);
 
     /* Subscribe to and handle channel disconnected events */
     PubSub_SubscribeChannelDisconnected(context->pubSub,
-            (pChannelDisconnectedEventHandler) guac_rdp_disp_channel_disconnected);
+            guac_rdp_disp_channel_disconnected);
 
     /* Add "disp" channel */
     guac_freerdp_dynamic_channel_collection_add(context->settings, "disp", NULL);

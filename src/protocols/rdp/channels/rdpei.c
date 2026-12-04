@@ -71,8 +71,8 @@ void guac_rdp_rdpei_free(guac_rdp_rdpei* rdpei) {
  *     Event-specific arguments, mainly the name of the channel, and a
  *     reference to the associated plugin loaded for that channel by FreeRDP.
  */
-static void guac_rdp_rdpei_channel_connected(rdpContext* context,
-        ChannelConnectedEventArgs* args) {
+static void guac_rdp_rdpei_channel_connected(void* context,
+        GUAC_RDP_CHANNEL_EVENT_CONST ChannelConnectedEventArgs* args) {
 
     guac_client* client = ((rdp_freerdp_context*) context)->client;
     guac_rdp_client* rdp_client = (guac_rdp_client*) client->data;
@@ -112,8 +112,8 @@ static void guac_rdp_rdpei_channel_connected(rdpContext* context,
  *     Event-specific arguments, mainly the name of the channel, and a
  *     reference to the associated plugin loaded for that channel by FreeRDP.
  */
-static void guac_rdp_rdpei_channel_disconnected(rdpContext* context,
-        ChannelDisconnectedEventArgs* args) {
+static void guac_rdp_rdpei_channel_disconnected(void* context,
+        GUAC_RDP_CHANNEL_EVENT_CONST ChannelDisconnectedEventArgs* args) {
 
     guac_client* client = ((rdp_freerdp_context*) context)->client;
     guac_rdp_client* rdp_client = (guac_rdp_client*) client->data;
@@ -134,11 +134,11 @@ void guac_rdp_rdpei_load_plugin(rdpContext* context) {
 
     /* Subscribe to and handle channel connected events */
     PubSub_SubscribeChannelConnected(context->pubSub,
-        (pChannelConnectedEventHandler) guac_rdp_rdpei_channel_connected);
+        guac_rdp_rdpei_channel_connected);
 
     /* Subscribe to and handle channel disconnected events */
     PubSub_SubscribeChannelDisconnected(context->pubSub,
-            (pChannelDisconnectedEventHandler) guac_rdp_rdpei_channel_disconnected);
+            guac_rdp_rdpei_channel_disconnected);
 
     /* Add "rdpei" channel */
     guac_freerdp_dynamic_channel_collection_add(context->settings, "rdpei", NULL);
