@@ -29,6 +29,7 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 #include <guacamole/argv.h>
@@ -77,6 +78,7 @@ int guac_client_init(guac_client* client) {
     /* Init IPMI client */
     ipmi_client->console_fd = -1;
     ipmi_client->sol_connected = false;
+    ipmi_client->stopping = false;
     pthread_mutex_init(&ipmi_client->state_lock, NULL);
     pthread_mutex_init(&ipmi_client->chassis_lock, NULL);
 
@@ -110,14 +112,24 @@ int guac_ipmi_client_free_handler(guac_client* client) {
 
     /* Wait for any in-progress asynchronous chassis operation to finish before
      * tearing anything down, as its worker thread accesses the terminal and
-     * settings. */
+     * settings. Nothing starts this thread at present, so this returns at
+     * once. */
     guac_thread_join(&ipmi_client->chassis_thread, NULL);
 
-    /* Close the SOL file descriptor, unblocking the client thread's read loop.
-     * As the IPMICONSOLE_ENGINE_CLOSE_FD flag is not used, the descriptor is
-     * owned by us and must be closed here. */
+    /* Unblock any thread waiting in guac_argv_await(), so that it cannot
+     * prevent the client thread from being joined below */
+    guac_argv_stop();
+
+    /* Tell the client thread to stop, and wake any thread blocked on the SOL
+     * descriptor: shutdown() wakes both a poll()/read() in the read loop and
+     * a write() in the input thread that is waiting for buffer space, which
+     * close() alone would not. The descriptor itself is closed only after the
+     * client thread has been joined below. */
+    pthread_mutex_lock(&ipmi_client->state_lock);
+    ipmi_client->stopping = true;
     if (ipmi_client->console_fd != -1)
-        close(ipmi_client->console_fd);
+        shutdown(ipmi_client->console_fd, SHUT_RDWR);
+    pthread_mutex_unlock(&ipmi_client->state_lock);
 
     /* Stop the terminal — closing its input pipe to unblock the input thread —
      * WITHOUT freeing it yet. The client thread may still be writing SOL output
@@ -129,10 +141,16 @@ int guac_ipmi_client_free_handler(guac_client* client) {
     /* Wait for the client thread to fully exit before touching anything it
      * uses. Joined unconditionally (not only when a SOL context was
      * established) so early-failure setup paths do not leak the joinable
-     * thread. */
+     * thread. The client thread notices the stopping flag within one SOL
+     * status or read poll interval. */
     guac_thread_join(&ipmi_client->client_thread, NULL);
 
-    /* Clean up the SOL session, if one was established */
+    /* Close the SOL file descriptor and clean up the SOL session, if one was
+     * published. As the IPMICONSOLE_ENGINE_CLOSE_FD flag is not used, the
+     * descriptor is owned by us and must be closed here. */
+    if (ipmi_client->console_fd != -1)
+        close(ipmi_client->console_fd);
+
     if (ipmi_client->console_ctx != NULL) {
         ipmiconsole_ctx_destroy(ipmi_client->console_ctx);
         ipmiconsole_engine_teardown(0);

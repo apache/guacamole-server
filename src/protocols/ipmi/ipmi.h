@@ -59,8 +59,16 @@ typedef struct guac_ipmi_client {
     bool sol_connected;
 
     /**
-     * Mutex guarding SOL connection state exposed through the out-of-band
-     * control channel.
+     * Whether the free handler has begun tearing down the connection. Once
+     * set, the client thread stops waiting for the SOL session and does not
+     * publish console_ctx or console_fd. Guarded by state_lock.
+     */
+    bool stopping;
+
+    /**
+     * Mutex guarding stopping, and the SOL connection state (console_ctx,
+     * console_fd and sol_connected), which the client thread publishes
+     * together once the SOL session is established.
      */
     pthread_mutex_t state_lock;
 

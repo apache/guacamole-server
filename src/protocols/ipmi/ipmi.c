@@ -94,9 +94,44 @@ static int __guac_ipmi_write_all(int fd, const char* buffer, int size) {
 }
 
 /**
- * Waits for data on the given file descriptor for up to one second. The return
- * value is identical to that of poll(): 0 on timeout, < 0 on error, and > 0 on
- * success.
+ * The maximum time to wait for SOL output in a single poll() of the read
+ * loop, in milliseconds. This bounds how long the client thread takes to
+ * notice that the connection is stopping.
+ */
+#define GUAC_IPMI_READ_POLL_TIMEOUT 250
+
+/**
+ * The interval at which the status of a SOL session being established is
+ * checked, in milliseconds.
+ */
+#define GUAC_IPMI_ESTABLISH_POLL_INTERVAL 100
+
+/**
+ * Returns whether the IPMI client thread should stop: either the free handler
+ * has begun teardown, or the client is no longer running.
+ *
+ * @param client
+ *     The guac_client associated with the IPMI connection.
+ *
+ * @return
+ *     true if the client thread should stop, false otherwise.
+ */
+static bool __guac_ipmi_should_stop(guac_client* client) {
+
+    guac_ipmi_client* ipmi_client = (guac_ipmi_client*) client->data;
+
+    pthread_mutex_lock(&ipmi_client->state_lock);
+    bool stopping = ipmi_client->stopping;
+    pthread_mutex_unlock(&ipmi_client->state_lock);
+
+    return stopping || client->state != GUAC_CLIENT_RUNNING;
+
+}
+
+/**
+ * Waits for data on the given file descriptor for up to
+ * GUAC_IPMI_READ_POLL_TIMEOUT milliseconds. The return value is identical to
+ * that of poll(): 0 on timeout, < 0 on error, and > 0 on success.
  *
  * @param console_fd
  *     The file descriptor to wait for.
@@ -116,8 +151,8 @@ static int __guac_ipmi_wait(int console_fd) {
 
     int wait_result;
 
-    /* Wait for one second */
-    GUAC_RETRY_EINTR(wait_result, poll(fds, 1, 1000));
+    GUAC_RETRY_EINTR(wait_result,
+            poll(fds, 1, GUAC_IPMI_READ_POLL_TIMEOUT));
 
     return wait_result;
 
@@ -193,15 +228,19 @@ static int guac_ipmi_map_privilege_level_ipmiconsole(
 
 /**
  * Establishes the IPMI 2.0 Serial-over-LAN session described by the given
- * client's settings, blocking until the session has been established or an
- * error occurs. The libipmiconsole engine must already have been initialized.
+ * client's settings, waiting until the session has been established, an error
+ * occurs, or the connection begins stopping. The context is submitted to the
+ * engine without blocking, and its status is checked every
+ * GUAC_IPMI_ESTABLISH_POLL_INTERVAL milliseconds, so that teardown never waits
+ * for the libipmiconsole session timeout. The libipmiconsole engine must
+ * already have been initialized.
  *
  * @param client
  *     The guac_client whose settings describe the SOL session to establish.
  *
  * @return
  *     The established libipmiconsole context on success, or NULL on failure
- *     (with the connection aborted).
+ *     (with the connection aborted) or if the connection began stopping first.
  */
 static ipmiconsole_ctx_t __guac_ipmi_create_session(guac_client* client) {
 
@@ -266,10 +305,10 @@ static ipmiconsole_ctx_t __guac_ipmi_create_session(guac_client* client) {
         guac_client_log(client, GUAC_LOG_WARNING, "Unable to set SOL payload "
                 "instance; using the default.");
 
-    /* Establish the SOL session, blocking until it is established or fails.
-     * libipmiconsole will, by default, attempt to deactivate any pre-existing
-     * SOL session on the BMC ("SOL already active"). */
-    if (ipmiconsole_engine_submit_block(ctx) < 0) {
+    /* Begin establishing the SOL session without blocking. libipmiconsole
+     * will, by default, attempt to deactivate any pre-existing SOL session on
+     * the BMC ("SOL already active"). */
+    if (ipmiconsole_engine_submit(ctx, NULL, NULL) < 0) {
         guac_client_abort(client, GUAC_PROTOCOL_STATUS_UPSTREAM_ERROR,
                 "Unable to establish IPMI SOL session: %s",
                 ipmiconsole_ctx_errormsg(ctx));
@@ -277,7 +316,36 @@ static ipmiconsole_ctx_t __guac_ipmi_create_session(guac_client* client) {
         return NULL;
     }
 
-    return ctx;
+    /* Wait for the session to be established, giving up as soon as the
+     * connection begins stopping. The libipmiconsole session timeout still
+     * bounds the wait otherwise. */
+    for (;;) {
+
+        ipmiconsole_ctx_status_t status = ipmiconsole_ctx_status(ctx);
+
+        if (status == IPMICONSOLE_CTX_STATUS_SOL_ESTABLISHED)
+            return ctx;
+
+        if (status == IPMICONSOLE_CTX_STATUS_ERROR
+                || status == IPMICONSOLE_CTX_STATUS_SOL_ERROR) {
+            if (!__guac_ipmi_should_stop(client))
+                guac_client_abort(client, GUAC_PROTOCOL_STATUS_UPSTREAM_ERROR,
+                        "Unable to establish IPMI SOL session: %s",
+                        ipmiconsole_ctx_errormsg(ctx));
+            ipmiconsole_ctx_destroy(ctx);
+            return NULL;
+        }
+
+        if (__guac_ipmi_should_stop(client)) {
+            guac_client_log(client, GUAC_LOG_DEBUG, "Connection stopping; "
+                    "abandoning IPMI SOL session establishment.");
+            ipmiconsole_ctx_destroy(ctx);
+            return NULL;
+        }
+
+        guac_timestamp_msleep(GUAC_IPMI_ESTABLISH_POLL_INTERVAL);
+
+    }
 
 }
 
@@ -388,27 +456,46 @@ void* guac_ipmi_client_thread(void* data) {
         return NULL;
     }
 
-    /* Establish the SOL session */
-    ipmi_client->console_ctx = __guac_ipmi_create_session(client);
-    if (ipmi_client->console_ctx == NULL) {
-        /* Already aborted within __guac_ipmi_create_session() */
+    /* Establish the SOL session. The context stays local until it is
+     * published below, so that only a published context is ever destroyed by
+     * the free handler. */
+    ipmiconsole_ctx_t ctx = __guac_ipmi_create_session(client);
+    if (ctx == NULL) {
+        /* Already aborted within __guac_ipmi_create_session(), if needed */
         ipmiconsole_engine_teardown(0);
         return NULL;
     }
 
     /* Retrieve the file descriptor used to read/write the serial console */
-    ipmi_client->console_fd = ipmiconsole_ctx_fd(ipmi_client->console_ctx);
-    if (ipmi_client->console_fd < 0) {
+    int console_fd = ipmiconsole_ctx_fd(ctx);
+    if (console_fd < 0) {
         guac_client_abort(client, GUAC_PROTOCOL_STATUS_UPSTREAM_ERROR,
                 "Unable to retrieve IPMI SOL file descriptor.");
+        ipmiconsole_ctx_destroy(ctx);
+        ipmiconsole_engine_teardown(0);
+        return NULL;
+    }
+
+    /* Publish the context, descriptor and connected state together, unless
+     * the free handler has already begun teardown (in which case it will not
+     * look at them again) */
+    pthread_mutex_lock(&ipmi_client->state_lock);
+    bool stopping = ipmi_client->stopping;
+    if (!stopping) {
+        ipmi_client->console_ctx = ctx;
+        ipmi_client->console_fd = console_fd;
+        ipmi_client->sol_connected = true;
+    }
+    pthread_mutex_unlock(&ipmi_client->state_lock);
+
+    if (stopping) {
+        close(console_fd);
+        ipmiconsole_ctx_destroy(ctx);
+        ipmiconsole_engine_teardown(0);
         return NULL;
     }
 
     guac_client_log(client, GUAC_LOG_INFO, "IPMI SOL session established.");
-
-    pthread_mutex_lock(&ipmi_client->state_lock);
-    ipmi_client->sol_connected = true;
-    pthread_mutex_unlock(&ipmi_client->state_lock);
     guac_ipmi_control_broadcast_state(client);
 
     /* Allow the terminal to begin rendering immediately, before any
@@ -417,8 +504,10 @@ void* guac_ipmi_client_thread(void* data) {
      * and rendered once the read loop below begins. */
     guac_terminal_start(ipmi_client->term);
 
-    /* Apply any configured pre-connect boot/power actions */
-    __guac_ipmi_apply_connect_actions(client);
+    /* Apply any configured pre-connect boot/power actions, unless the
+     * connection is already stopping */
+    if (!__guac_ipmi_should_stop(client))
+        __guac_ipmi_apply_connect_actions(client);
 
     /* Start input thread */
     if (guac_thread_create(&input_thread, __guac_ipmi_input_thread,
@@ -428,16 +517,17 @@ void* guac_ipmi_client_thread(void* data) {
         return NULL;
     }
 
-    /* While data is available, write SOL output to the terminal */
-    while ((wait_result = __guac_ipmi_wait(ipmi_client->console_fd)) >= 0) {
+    /* While data is available, write SOL output to the terminal, until the
+     * SOL session ends or the connection begins stopping */
+    while (!__guac_ipmi_should_stop(client)
+            && (wait_result = __guac_ipmi_wait(console_fd)) >= 0) {
 
         /* Resume waiting if no data is available */
         if (wait_result == 0)
             continue;
 
         int bytes_read;
-        GUAC_RETRY_EINTR(bytes_read, read(ipmi_client->console_fd, buffer,
-                    sizeof(buffer)));
+        GUAC_RETRY_EINTR(bytes_read, read(console_fd, buffer, sizeof(buffer)));
         if (bytes_read <= 0)
             break;
 
@@ -445,11 +535,19 @@ void* guac_ipmi_client_thread(void* data) {
 
     }
 
-    /* Kill client and wait for input thread to die */
     pthread_mutex_lock(&ipmi_client->state_lock);
     ipmi_client->sol_connected = false;
     pthread_mutex_unlock(&ipmi_client->state_lock);
     guac_ipmi_control_broadcast_state(client);
+
+    /* If the SOL session ended on its own (for example, because another
+     * console took over the SOL payload, or the BMC stopped responding),
+     * report why. A disconnect initiated on this side is not an error. */
+    if (!__guac_ipmi_should_stop(client))
+        guac_client_abort(client, GUAC_PROTOCOL_STATUS_UPSTREAM_UNAVAILABLE,
+                "IPMI SOL session lost: %s", ipmiconsole_ctx_errormsg(ctx));
+
+    /* Kill client and wait for input thread to die */
 
     guac_client_stop(client);
     guac_thread_join(&input_thread, NULL);
