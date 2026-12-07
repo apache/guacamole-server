@@ -113,10 +113,7 @@ int guac_ipmi_client_free_handler(guac_client* client) {
     /* Wait for any in-progress asynchronous chassis operation to finish before
      * tearing anything down, as its worker thread accesses the terminal and
      * settings. */
-    if (ipmi_client->chassis_thread_valid) {
-        pthread_join(ipmi_client->chassis_thread, NULL);
-        ipmi_client->chassis_thread_valid = false;
-    }
+    guac_thread_join(&ipmi_client->chassis_thread, NULL);
 
     /* Close the SOL file descriptor, unblocking the client thread's read loop.
      * As the IPMICONSOLE_ENGINE_CLOSE_FD flag is not used, the descriptor is
@@ -135,10 +132,7 @@ int guac_ipmi_client_free_handler(guac_client* client) {
      * uses. Joined unconditionally (not only when a SOL context was
      * established) so early-failure setup paths do not leak the joinable
      * thread. */
-    if (ipmi_client->client_thread_valid) {
-        pthread_join(ipmi_client->client_thread, NULL);
-        ipmi_client->client_thread_valid = false;
-    }
+    guac_thread_join(&ipmi_client->client_thread, NULL);
 
     /* Clean up the SOL session, if one was established */
     if (ipmi_client->console_ctx != NULL) {

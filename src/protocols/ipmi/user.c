@@ -31,7 +31,6 @@
 #include <guacamole/socket.h>
 #include <guacamole/user.h>
 
-#include <pthread.h>
 #include <string.h>
 
 int guac_ipmi_user_join_handler(guac_user* user, int argc, char** argv) {
@@ -60,14 +59,12 @@ int guac_ipmi_user_join_handler(guac_user* user, int argc, char** argv) {
         ipmi_client->settings = settings;
 
         /* Start client thread */
-        if (pthread_create(&(ipmi_client->client_thread), NULL,
-                    guac_ipmi_client_thread, (void*) client)) {
+        if (guac_thread_create(&ipmi_client->client_thread,
+                    guac_ipmi_client_thread, (void*) client, "ipmi-client")) {
             guac_client_abort(client, GUAC_PROTOCOL_STATUS_SERVER_ERROR,
                     "Unable to start IPMI client thread");
             return 1;
         }
-
-        ipmi_client->client_thread_valid = true;
 
     }
 

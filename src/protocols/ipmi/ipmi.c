@@ -26,9 +26,9 @@
 #include <guacamole/client.h>
 #include <guacamole/error.h>
 #include <guacamole/mem.h>
-#include <guacamole/proctitle.h>
 #include <guacamole/protocol.h>
 #include <guacamole/recording.h>
+#include <guacamole/thread.h>
 #include <guacamole/timestamp.h>
 #include <ipmiconsole.h>
 
@@ -135,10 +135,6 @@ static int __guac_ipmi_wait(int console_fd) {
  *     Always NULL.
  */
 static void* __guac_ipmi_input_thread(void* data) {
-
-    /* Thread name ipmi-stdin: reads terminal STDIN and forwards it to the SOL
-     * session. */
-    guac_thread_name_set("ipmi-stdin");
 
     guac_client* client = (guac_client*) data;
     guac_ipmi_client* ipmi_client = (guac_ipmi_client*) client->data;
@@ -318,20 +314,18 @@ static void __guac_ipmi_apply_connect_actions(guac_client* client) {
 
 void* guac_ipmi_client_thread(void* data) {
 
-    /* Thread name ipmi-worker: main IPMI client thread; runs the SOL session
-     * and reads its output into the terminal. */
-    guac_thread_name_set("ipmi-worker");
-
     guac_client* client = (guac_client*) data;
     guac_ipmi_client* ipmi_client = (guac_ipmi_client*) client->data;
     guac_ipmi_settings* settings = ipmi_client->settings;
 
-    pthread_t input_thread;
+    guac_thread input_thread;
     char buffer[8192];
     int wait_result;
 
-    guac_process_title_set_endpoint(GUAC_IPMI_PROCESS_TITLE_NAME,
-            settings->username, settings->hostname, NULL);
+    guac_client_set_info(client, &(guac_client_info) {
+        .username = settings->username,
+        .hostname = settings->hostname
+    });
 
     /* Set up screen recording, if requested */
     if (settings->recording_path != NULL) {
@@ -449,8 +443,8 @@ void* guac_ipmi_client_thread(void* data) {
     __guac_ipmi_apply_connect_actions(client);
 
     /* Start input thread */
-    if (pthread_create(&(input_thread), NULL, __guac_ipmi_input_thread,
-                (void*) client)) {
+    if (guac_thread_create(&input_thread, __guac_ipmi_input_thread,
+                (void*) client, "ipmi-stdin")) {
         guac_client_abort(client, GUAC_PROTOCOL_STATUS_SERVER_ERROR,
                 "Unable to start input thread");
         return NULL;
@@ -486,7 +480,7 @@ void* guac_ipmi_client_thread(void* data) {
     guac_ipmi_control_broadcast_state(client);
 
     guac_client_stop(client);
-    pthread_join(input_thread, NULL);
+    guac_thread_join(&input_thread, NULL);
 
     guac_client_log(client, GUAC_LOG_INFO, "IPMI connection ended.");
     return NULL;

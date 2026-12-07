@@ -24,6 +24,7 @@
 #include "terminal/terminal.h"
 
 #include <guacamole/recording.h>
+#include <guacamole/thread.h>
 #include <ipmiconsole.h>
 
 #include <pthread.h>
@@ -70,13 +71,7 @@ typedef struct guac_ipmi_client {
     /**
      * The IPMI client thread.
      */
-    pthread_t client_thread;
-
-    /**
-     * Whether client_thread was successfully started and is therefore
-     * joinable. Set once the thread has been created.
-     */
-    bool client_thread_valid;
+    guac_thread client_thread;
 
     /**
      * The libipmiconsole context managing the Serial-over-LAN session, or NULL
@@ -145,15 +140,9 @@ typedef struct guac_ipmi_client {
 
     /**
      * The background thread performing the current (or most recent) chassis
-     * operation. Valid for joining only when chassis_thread_valid is true.
+     * operation, if any.
      */
-    pthread_t chassis_thread;
-
-    /**
-     * Whether chassis_thread holds a started thread that has not yet been
-     * joined.
-     */
-    bool chassis_thread_valid;
+    guac_thread chassis_thread;
 
     /**
      * The chassis operation the worker thread should perform.

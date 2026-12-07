@@ -26,12 +26,6 @@
 #include <stdbool.h>
 
 /**
- * The protocol label included in the process title (the first argument passed
- * to guac_process_title_set_endpoint()), as seen in `ps`/`top`.
- */
-#define GUAC_IPMI_PROCESS_TITLE_NAME "ipmi"
-
-/**
  * The default IPMI session timeout, in seconds, used when establishing the
  * Serial-over-LAN session.
  */

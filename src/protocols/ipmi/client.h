@@ -22,7 +22,6 @@
 
 #include "terminal/terminal.h"
 
-#include <pthread.h>
 #include <sys/types.h>
 
 /**

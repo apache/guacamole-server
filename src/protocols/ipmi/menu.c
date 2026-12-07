@@ -234,20 +234,15 @@ static void guac_ipmi_menu_start_op(guac_client* client,
     pthread_mutex_unlock(&ipmi_client->menu_lock);
 
     /* Reap the previous worker, if any, before reusing the thread handle */
-    if (ipmi_client->chassis_thread_valid) {
-        pthread_join(ipmi_client->chassis_thread, NULL);
-        ipmi_client->chassis_thread_valid = false;
-    }
+    guac_thread_join(&ipmi_client->chassis_thread, NULL);
 
     ipmi_client->chassis_op = op;
     ipmi_client->chassis_action = action;
 
     guac_ipmi_menu_print(client, working_message);
 
-    if (pthread_create(&ipmi_client->chassis_thread, NULL,
-                guac_ipmi_menu_chassis_worker, client) == 0)
-        ipmi_client->chassis_thread_valid = true;
-    else {
+    if (guac_thread_create(&ipmi_client->chassis_thread,
+                guac_ipmi_menu_chassis_worker, client, "ipmi-chassis")) {
         /* The worker could not be started; report and allow dismissal */
         guac_ipmi_menu_print(client, "Unable to start operation.\r\n");
         guac_ipmi_menu_await_dismiss(client);
