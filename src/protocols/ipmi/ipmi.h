@@ -22,6 +22,7 @@
 
 #include "settings.h"
 #include "terminal/terminal.h"
+#include "worker.h"
 
 #include <guacamole/recording.h>
 #include <guacamole/thread.h>
@@ -85,23 +86,9 @@ typedef struct guac_ipmi_client {
     guac_terminal* term;
 
     /**
-     * Mutex guarding chassis_busy. Held only briefly around the test-and-set
-     * and the release.
+     * The worker performing every chassis operation of this connection.
      */
-    pthread_mutex_t chassis_lock;
-
-    /**
-     * Whether a chassis operation requested through the control channel is
-     * currently in progress.
-     */
-    bool chassis_busy;
-
-    /**
-     * A background thread performing a chassis operation. No code path starts
-     * this thread at present; the free handler's join of it returns at once
-     * when it was never started.
-     */
-    guac_thread chassis_thread;
+    guac_ipmi_worker* worker;
 
     /**
      * The in-progress session recording, or NULL if no recording is in

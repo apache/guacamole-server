@@ -17,13 +17,18 @@
  * under the License.
  */
 
+/* Required for dladdr() and Dl_info */
+#define _GNU_SOURCE
+
 #include "argv.h"
 #include "client.h"
 #include "ipmi.h"
 #include "settings.h"
 #include "terminal/terminal.h"
 #include "user.h"
+#include "worker.h"
 
+#include <dlfcn.h>
 #include <langinfo.h>
 #include <locale.h>
 #include <pthread.h>
@@ -80,13 +85,36 @@ int guac_client_init(guac_client* client) {
     ipmi_client->sol_connected = false;
     ipmi_client->stopping = false;
     pthread_mutex_init(&ipmi_client->state_lock, NULL);
-    pthread_mutex_init(&ipmi_client->chassis_lock, NULL);
 
     /* Set handlers */
     client->join_handler = guac_ipmi_user_join_handler;
     client->join_pending_handler = guac_ipmi_join_pending_handler;
     client->free_handler = guac_ipmi_client_free_handler;
     client->leave_handler = guac_ipmi_user_leave_handler;
+
+    /* Keep this plugin (and libfreeipmi with it) loaded until the process
+     * exits. guac_client_free() unloads the plugin right after the free
+     * handler returns, but a chassis worker left detached by the free handler
+     * may still be blocked in libfreeipmi and would otherwise resume in
+     * unmapped code. The guacd process exits right after, so the handle is
+     * deliberately never closed. */
+    Dl_info info;
+    if (dladdr((void*) guac_client_init, &info) == 0
+            || dlopen(info.dli_fname, RTLD_NOW | RTLD_NOLOAD | RTLD_NODELETE)
+                == NULL) {
+        guac_client_log(client, GUAC_LOG_ERROR, "Unable to keep the IPMI "
+                "plugin loaded.");
+        return 1;
+    }
+
+    /* Start the chassis worker, which accepts jobs once the SOL session is
+     * up */
+    ipmi_client->worker = guac_ipmi_worker_create(client);
+    if (ipmi_client->worker == NULL) {
+        guac_client_log(client, GUAC_LOG_ERROR, "Unable to start the IPMI "
+                "chassis worker.");
+        return 1;
+    }
 
     /* Register handlers for argument values that may be sent after the handshake */
     guac_argv_register(GUAC_IPMI_ARGV_COLOR_SCHEME, guac_ipmi_argv_callback, NULL, GUAC_ARGV_OPTION_ECHO);
@@ -109,12 +137,6 @@ int guac_client_init(guac_client* client) {
 int guac_ipmi_client_free_handler(guac_client* client) {
 
     guac_ipmi_client* ipmi_client = (guac_ipmi_client*) client->data;
-
-    /* Wait for any in-progress asynchronous chassis operation to finish before
-     * tearing anything down, as its worker thread accesses the terminal and
-     * settings. Nothing starts this thread at present, so this returns at
-     * once. */
-    guac_thread_join(&ipmi_client->chassis_thread, NULL);
 
     /* Unblock any thread waiting in guac_argv_await(), so that it cannot
      * prevent the client thread from being joined below */
@@ -145,6 +167,12 @@ int guac_ipmi_client_free_handler(guac_client* client) {
      * status or read poll interval. */
     guac_thread_join(&ipmi_client->client_thread, NULL);
 
+    /* Stop the chassis worker: joined if idle, otherwise detached and left to
+     * finish its chassis call in the background, so that a hung BMC cannot
+     * delay teardown */
+    if (ipmi_client->worker != NULL)
+        guac_ipmi_worker_stop(ipmi_client->worker);
+
     /* Close the SOL file descriptor and clean up the SOL session, if one was
      * published. As the IPMICONSOLE_ENGINE_CLOSE_FD flag is not used, the
      * descriptor is owned by us and must be closed here. */
@@ -168,7 +196,6 @@ int guac_ipmi_client_free_handler(guac_client* client) {
     if (ipmi_client->settings != NULL)
         guac_ipmi_settings_free(ipmi_client->settings);
 
-    pthread_mutex_destroy(&ipmi_client->chassis_lock);
     pthread_mutex_destroy(&ipmi_client->state_lock);
 
     guac_mem_free(ipmi_client);

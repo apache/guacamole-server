@@ -18,7 +18,6 @@
  */
 
 #include "argv.h"
-#include "chassis.h"
 #include "control.h"
 #include "ipmi.h"
 #include "terminal/terminal.h"
@@ -349,37 +348,6 @@ static ipmiconsole_ctx_t __guac_ipmi_create_session(guac_client* client) {
 
 }
 
-/**
- * Applies any configured pre-connect boot device override and power action,
- * now that the SOL session has been established. Establishing the console
- * before powering the system on allows the user to observe the system from the
- * earliest stages of boot.
- *
- * @param client
- *     The guac_client whose settings describe the actions to perform.
- */
-static void __guac_ipmi_apply_connect_actions(guac_client* client) {
-
-    guac_ipmi_client* ipmi_client = (guac_ipmi_client*) client->data;
-    guac_ipmi_settings* settings = ipmi_client->settings;
-
-    /* Apply any boot device override prior to powering the system on */
-    if (settings->boot_device != GUAC_IPMI_BOOT_NONE) {
-        if (guac_ipmi_chassis_set_boot_device(client, settings->boot_device,
-                    settings->boot_persistent) == 0)
-            guac_client_log(client, GUAC_LOG_INFO,
-                    "Applied boot device override.");
-    }
-
-    /* Perform any requested power action */
-    if (settings->power_on_connect != GUAC_IPMI_POWER_NONE) {
-        if (guac_ipmi_chassis_power(client, settings->power_on_connect) == 0)
-            guac_client_log(client, GUAC_LOG_INFO,
-                    "Applied power-on-connect action.");
-    }
-
-}
-
 void* guac_ipmi_client_thread(void* data) {
 
     guac_client* client = (guac_client*) data;
@@ -504,10 +472,18 @@ void* guac_ipmi_client_thread(void* data) {
      * and rendered once the read loop below begins. */
     guac_terminal_start(ipmi_client->term);
 
-    /* Apply any configured pre-connect boot/power actions, unless the
-     * connection is already stopping */
-    if (!__guac_ipmi_should_stop(client))
-        __guac_ipmi_apply_connect_actions(client);
+    /* Start the chassis worker. Its first job applies any configured boot
+     * device override and power action (establishing the console before
+     * powering the system on lets the user observe the earliest stages of
+     * boot) and then reads the power state for every user. Being first, it
+     * runs before any job requested by a user. */
+    guac_ipmi_job connect_job = {
+        .type = GUAC_IPMI_JOB_CONNECT_ACTIONS,
+        .action = settings->power_on_connect,
+        .boot = settings->boot_device,
+        .boot_persistent = settings->boot_persistent
+    };
+    guac_ipmi_worker_start(ipmi_client->worker, settings, &connect_job);
 
     /* Start input thread */
     if (guac_thread_create(&input_thread, __guac_ipmi_input_thread,

@@ -1,0 +1,703 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+#include "chassis.h"
+#include "control.h"
+#include "settings.h"
+#include "worker.h"
+
+#include <guacamole/client.h>
+#include <guacamole/mem.h>
+#include <guacamole/string.h>
+#include <guacamole/thread.h>
+#include <guacamole/user.h>
+
+#include <pthread.h>
+#include <stdarg.h>
+#include <stdbool.h>
+#include <string.h>
+
+/**
+ * The size of the buffer receiving the formatted System Event Log, in bytes.
+ */
+#define GUAC_IPMI_WORKER_SEL_LENGTH 8192
+
+/**
+ * The size of the buffer receiving the human-readable chassis status summary,
+ * in bytes.
+ */
+#define GUAC_IPMI_WORKER_STATUS_LENGTH 128
+
+/**
+ * The outcome of a job performed by the worker.
+ */
+typedef struct guac_ipmi_job_outcome {
+
+    /**
+     * Zero if the operation succeeded, GUAC_IPMI_CHASSIS_CANCELLED if a System
+     * Event Log read was stopped early, or another non-zero value on failure.
+     * Not used by GUAC_IPMI_JOB_STATUS and GUAC_IPMI_JOB_CONNECT_ACTIONS,
+     * whose outcome is the power state alone.
+     */
+    int status;
+
+    /**
+     * The chassis power state read by GUAC_IPMI_JOB_STATUS and
+     * GUAC_IPMI_JOB_CONNECT_ACTIONS.
+     */
+    guac_ipmi_power_state power;
+
+    /**
+     * The formatted System Event Log read by a successful GUAC_IPMI_JOB_SEL,
+     * or NULL.
+     */
+    char* sel_text;
+
+} guac_ipmi_job_outcome;
+
+/**
+ * A result being delivered to the users of the client.
+ */
+typedef struct guac_ipmi_job_delivery {
+
+    /**
+     * The job which was performed.
+     */
+    const guac_ipmi_job* job;
+
+    /**
+     * The outcome of the job.
+     */
+    const guac_ipmi_job_outcome* outcome;
+
+    /**
+     * Whether the result has been delivered to the requester yet.
+     */
+    bool delivered;
+
+} guac_ipmi_job_delivery;
+
+guac_ipmi_submit_result guac_ipmi_worker_slot_submit(
+        guac_ipmi_worker_slot* slot, const guac_ipmi_job* job) {
+
+    if (slot->state == GUAC_IPMI_WORKER_STOPPED)
+        return GUAC_IPMI_SUBMIT_STOPPED;
+
+    if (slot->state != GUAC_IPMI_WORKER_READY)
+        return GUAC_IPMI_SUBMIT_NOT_READY;
+
+    if (slot->pending.type != GUAC_IPMI_JOB_NONE)
+        return GUAC_IPMI_SUBMIT_BUSY;
+
+    /* A power action must not wait for a System Event Log read, which may
+     * take a long time: ask the read to stop and run the action next */
+    if (slot->running == GUAC_IPMI_JOB_SEL
+            && job->type == GUAC_IPMI_JOB_POWER) {
+        slot->cancel_running = true;
+        slot->pending = *job;
+        return GUAC_IPMI_SUBMIT_OK;
+    }
+
+    if (slot->running != GUAC_IPMI_JOB_NONE)
+        return GUAC_IPMI_SUBMIT_BUSY;
+
+    slot->pending = *job;
+    return GUAC_IPMI_SUBMIT_OK;
+
+}
+
+bool guac_ipmi_worker_slot_take(guac_ipmi_worker_slot* slot,
+        guac_ipmi_job* job) {
+
+    if (slot->state == GUAC_IPMI_WORKER_STOPPED
+            || slot->pending.type == GUAC_IPMI_JOB_NONE)
+        return false;
+
+    *job = slot->pending;
+    slot->pending.type = GUAC_IPMI_JOB_NONE;
+    slot->running = job->type;
+    slot->cancel_running = false;
+    return true;
+
+}
+
+void guac_ipmi_job_set_requester(guac_ipmi_job* job, guac_user* user) {
+
+    guac_strlcpy(job->requester_id,
+            user->user_id != NULL ? user->user_id : "",
+            sizeof(job->requester_id));
+
+    guac_strlcpy(job->requester_name,
+            user->info.name != NULL ? user->info.name : "",
+            sizeof(job->requester_name));
+
+}
+
+/**
+ * guac_ipmi_chassis_log_handler which logs on behalf of the worker's client,
+ * dropping every message once the worker has been stopped (the client may be
+ * freed at any point after that).
+ *
+ * @param data
+ *     The guac_ipmi_worker.
+ *
+ * @param level
+ *     The level of the message.
+ *
+ * @param format
+ *     A printf-style format string.
+ *
+ * @param args
+ *     The arguments of the format string.
+ */
+static void guac_ipmi_worker_log(void* data, guac_client_log_level level,
+        const char* format, va_list args) {
+
+    guac_ipmi_worker* worker = (guac_ipmi_worker*) data;
+
+    pthread_mutex_lock(&worker->lock);
+    if (worker->slot.state != GUAC_IPMI_WORKER_STOPPED)
+        vguac_client_log(worker->client, level, format, args);
+    pthread_mutex_unlock(&worker->lock);
+
+}
+
+/**
+ * Logs a message through guac_ipmi_worker_log().
+ *
+ * @param worker
+ *     The worker logging the message.
+ *
+ * @param level
+ *     The level of the message.
+ *
+ * @param format
+ *     A printf-style format string.
+ *
+ * @param ...
+ *     The arguments of the format string.
+ */
+static void guac_ipmi_worker_logf(guac_ipmi_worker* worker,
+        guac_client_log_level level, const char* format, ...) {
+
+    va_list args;
+    va_start(args, format);
+    guac_ipmi_worker_log(worker, level, format, args);
+    va_end(args);
+
+}
+
+/**
+ * guac_ipmi_chassis_cancel_check which reports whether the running System
+ * Event Log read should stop: either a power action asked it to, or the
+ * worker was stopped.
+ *
+ * @param data
+ *     The guac_ipmi_worker.
+ *
+ * @return
+ *     Non-zero if the read should stop, zero otherwise.
+ */
+static int guac_ipmi_worker_sel_cancelled(void* data) {
+
+    guac_ipmi_worker* worker = (guac_ipmi_worker*) data;
+
+    pthread_mutex_lock(&worker->lock);
+    int cancelled = worker->slot.cancel_running
+            || worker->slot.state == GUAC_IPMI_WORKER_STOPPED;
+    pthread_mutex_unlock(&worker->lock);
+
+    return cancelled;
+
+}
+
+/**
+ * Returns a short name for the given job type, for logging.
+ *
+ * @param type
+ *     The job type.
+ *
+ * @return
+ *     A static, human-readable name for the job type.
+ */
+static const char* guac_ipmi_job_name(guac_ipmi_job_type type) {
+
+    switch (type) {
+
+        case GUAC_IPMI_JOB_POWER:
+            return "power";
+
+        case GUAC_IPMI_JOB_STATUS:
+            return "status";
+
+        case GUAC_IPMI_JOB_IDENTIFY:
+            return "identify";
+
+        case GUAC_IPMI_JOB_SEL:
+            return "sel";
+
+        case GUAC_IPMI_JOB_BOOT:
+            return "boot";
+
+        case GUAC_IPMI_JOB_CONNECT_ACTIONS:
+            return "connect-actions";
+
+        default:
+            return "none";
+
+    }
+
+}
+
+/**
+ * Performs the given job against the BMC. This may block for as long as the
+ * chassis session timeouts allow, and touches neither the client nor its
+ * users.
+ *
+ * @param worker
+ *     The worker performing the job.
+ *
+ * @param job
+ *     The job to perform.
+ *
+ * @param outcome
+ *     The structure receiving the outcome of the job.
+ */
+static void guac_ipmi_worker_run(guac_ipmi_worker* worker,
+        const guac_ipmi_job* job, guac_ipmi_job_outcome* outcome) {
+
+    const guac_ipmi_chassis_config* config = &worker->config;
+    char status[GUAC_IPMI_WORKER_STATUS_LENGTH];
+
+    outcome->status = 1;
+    outcome->power = GUAC_IPMI_POWER_STATE_UNKNOWN;
+    outcome->sel_text = NULL;
+
+    guac_ipmi_worker_logf(worker, GUAC_LOG_DEBUG, "Running chassis job "
+            "\"%s\" requested by \"%s\".", guac_ipmi_job_name(job->type),
+            job->requester_name);
+
+    switch (job->type) {
+
+        case GUAC_IPMI_JOB_POWER:
+            outcome->status = guac_ipmi_chassis_power(config, job->action);
+            break;
+
+        case GUAC_IPMI_JOB_STATUS:
+            outcome->power = guac_ipmi_chassis_status(config, status,
+                    sizeof(status));
+            break;
+
+        case GUAC_IPMI_JOB_IDENTIFY:
+            outcome->status = guac_ipmi_chassis_identify(config,
+                    job->identify_interval);
+            break;
+
+        case GUAC_IPMI_JOB_SEL:
+            outcome->sel_text = guac_mem_alloc(GUAC_IPMI_WORKER_SEL_LENGTH);
+            outcome->status = guac_ipmi_chassis_sel(config, outcome->sel_text,
+                    GUAC_IPMI_WORKER_SEL_LENGTH,
+                    guac_ipmi_worker_sel_cancelled, worker);
+            if (outcome->status != 0) {
+                guac_mem_free(outcome->sel_text);
+                outcome->sel_text = NULL;
+            }
+            break;
+
+        case GUAC_IPMI_JOB_BOOT:
+            outcome->status = guac_ipmi_chassis_set_boot_device(config,
+                    job->boot, job->boot_persistent);
+            break;
+
+        case GUAC_IPMI_JOB_CONNECT_ACTIONS:
+
+            /* Apply any boot device override prior to powering the system
+             * on */
+            if (job->boot != GUAC_IPMI_BOOT_NONE
+                    && guac_ipmi_chassis_set_boot_device(config, job->boot,
+                        job->boot_persistent) == 0)
+                guac_ipmi_worker_logf(worker, GUAC_LOG_INFO,
+                        "Applied boot device override.");
+
+            /* Perform any requested power action */
+            if (job->action != GUAC_IPMI_POWER_NONE
+                    && guac_ipmi_chassis_power(config, job->action) == 0)
+                guac_ipmi_worker_logf(worker, GUAC_LOG_INFO,
+                        "Applied power-on-connect action.");
+
+            /* Always finish with an authoritative power state for every
+             * user */
+            outcome->power = guac_ipmi_chassis_status(config, status,
+                    sizeof(status));
+            break;
+
+        default:
+            break;
+
+    }
+
+}
+
+/**
+ * Writes the result of a job to the given user.
+ *
+ * @param user
+ *     The user to write the result to.
+ *
+ * @param delivery
+ *     The result being delivered.
+ */
+static void guac_ipmi_worker_send(guac_user* user,
+        const guac_ipmi_job_delivery* delivery) {
+
+    const guac_ipmi_job* job = delivery->job;
+    const guac_ipmi_job_outcome* outcome = delivery->outcome;
+    bool ok = (outcome->status == 0);
+
+    switch (job->type) {
+
+        case GUAC_IPMI_JOB_POWER:
+            guac_ipmi_control_send_result(user, job->request_id, ok,
+                    ok ? "Command sent successfully." : "Command failed.");
+            break;
+
+        case GUAC_IPMI_JOB_STATUS:
+        case GUAC_IPMI_JOB_CONNECT_ACTIONS:
+            guac_ipmi_control_send_state(user, user->client, true,
+                    outcome->power);
+            break;
+
+        case GUAC_IPMI_JOB_IDENTIFY:
+            guac_ipmi_control_send_result(user, job->request_id, ok,
+                    ok ? "Identify LED activated."
+                       : "Unable to activate identify LED.");
+            break;
+
+        case GUAC_IPMI_JOB_SEL:
+            if (outcome->status == GUAC_IPMI_CHASSIS_CANCELLED)
+                guac_ipmi_control_send_sel(user, NULL,
+                        "Cancelled by a power action.");
+            else
+                guac_ipmi_control_send_sel(user, outcome->sel_text,
+                        "Unable to read System Event Log.");
+            break;
+
+        case GUAC_IPMI_JOB_BOOT:
+            guac_ipmi_control_send_result(user, job->request_id, ok,
+                    ok ? "Boot device override applied."
+                       : "Unable to apply boot device override.");
+            break;
+
+        default:
+            break;
+
+    }
+
+}
+
+/**
+ * Callback for guac_client_foreach_user() and
+ * guac_client_foreach_pending_user() which writes a result to the user that
+ * requested the job. The user is identified by its user_id rather than by
+ * address, as a freed guac_user may be reallocated for a new user.
+ *
+ * @param user
+ *     The user being visited.
+ *
+ * @param data
+ *     The guac_ipmi_job_delivery.
+ *
+ * @return
+ *     Always NULL.
+ */
+static void* guac_ipmi_worker_send_to_requester(guac_user* user,
+        void* data) {
+
+    guac_ipmi_job_delivery* delivery = (guac_ipmi_job_delivery*) data;
+
+    if (!delivery->delivered && user->user_id != NULL
+            && strcmp(user->user_id, delivery->job->requester_id) == 0) {
+        guac_ipmi_worker_send(user, delivery);
+        delivery->delivered = true;
+    }
+
+    return NULL;
+
+}
+
+/**
+ * Callback for guac_client_foreach_user() and
+ * guac_client_foreach_pending_user() which writes a result to every user.
+ *
+ * @param user
+ *     The user being visited.
+ *
+ * @param data
+ *     The guac_ipmi_job_delivery.
+ *
+ * @return
+ *     Always NULL.
+ */
+static void* guac_ipmi_worker_send_to_all(guac_user* user, void* data) {
+    guac_ipmi_worker_send(user, (guac_ipmi_job_delivery*) data);
+    return NULL;
+}
+
+/**
+ * Delivers the result of a job: to every user (connected or pending) for
+ * GUAC_IPMI_JOB_CONNECT_ACTIONS, or otherwise to the user which requested it,
+ * if still present. Must be called with the worker's delivering flag set and
+ * its lock released, so that slow users never delay submissions.
+ *
+ * @param worker
+ *     The worker delivering the result.
+ *
+ * @param job
+ *     The job which was performed.
+ *
+ * @param outcome
+ *     The outcome of the job.
+ */
+static void guac_ipmi_worker_deliver(guac_ipmi_worker* worker,
+        const guac_ipmi_job* job, const guac_ipmi_job_outcome* outcome) {
+
+    guac_ipmi_job_delivery delivery = {
+        .job = job,
+        .outcome = outcome,
+        .delivered = false
+    };
+
+    guac_client* client = worker->client;
+
+    if (job->type == GUAC_IPMI_JOB_CONNECT_ACTIONS) {
+        guac_client_foreach_user(client, guac_ipmi_worker_send_to_all,
+                &delivery);
+        guac_client_foreach_pending_user(client, guac_ipmi_worker_send_to_all,
+                &delivery);
+        return;
+    }
+
+    if (job->requester_id[0] == '\0')
+        return;
+
+    guac_client_foreach_user(client, guac_ipmi_worker_send_to_requester,
+            &delivery);
+    if (!delivery.delivered)
+        guac_client_foreach_pending_user(client,
+                guac_ipmi_worker_send_to_requester, &delivery);
+
+}
+
+/**
+ * Frees the strings of the given chassis configuration, scrubbing the secrets
+ * first.
+ *
+ * @param config
+ *     The configuration whose strings should be freed.
+ */
+static void guac_ipmi_worker_free_config(guac_ipmi_chassis_config* config) {
+
+    guac_mem_free(config->hostname);
+    guac_mem_free(config->username);
+
+    if (config->password != NULL)
+        explicit_bzero(config->password, strlen(config->password));
+    guac_mem_free(config->password);
+
+    if (config->k_g != NULL)
+        explicit_bzero(config->k_g, config->k_g_length);
+    guac_mem_free(config->k_g);
+
+    config->k_g_length = 0;
+
+}
+
+/**
+ * The worker thread: waits for a job, performs it, delivers its result, and
+ * repeats until the worker is stopped.
+ *
+ * @param data
+ *     The guac_ipmi_worker.
+ *
+ * @return
+ *     Always NULL.
+ */
+static void* guac_ipmi_worker_thread(void* data) {
+
+    guac_ipmi_worker* worker = (guac_ipmi_worker*) data;
+
+    pthread_mutex_lock(&worker->lock);
+
+    for (;;) {
+
+        /* Wait for a job. Nothing is taken once stopped, so a job queued
+         * during teardown never starts. */
+        guac_ipmi_job job;
+        while (worker->slot.state != GUAC_IPMI_WORKER_STOPPED
+                && !guac_ipmi_worker_slot_take(&worker->slot, &job))
+            pthread_cond_wait(&worker->cond, &worker->lock);
+
+        if (worker->slot.state == GUAC_IPMI_WORKER_STOPPED)
+            break;
+
+        pthread_mutex_unlock(&worker->lock);
+
+        guac_ipmi_job_outcome outcome;
+        guac_ipmi_worker_run(worker, &job, &outcome);
+
+        /* Deliver the result unless the worker was stopped meanwhile, without
+         * holding the lock across socket writes */
+        pthread_mutex_lock(&worker->lock);
+        if (worker->slot.state != GUAC_IPMI_WORKER_STOPPED) {
+
+            worker->delivering = true;
+            pthread_mutex_unlock(&worker->lock);
+
+            guac_ipmi_worker_deliver(worker, &job, &outcome);
+
+            pthread_mutex_lock(&worker->lock);
+            worker->delivering = false;
+            pthread_cond_broadcast(&worker->cond);
+
+        }
+
+        worker->slot.running = GUAC_IPMI_JOB_NONE;
+        guac_mem_free(outcome.sel_text);
+
+    }
+
+    pthread_mutex_unlock(&worker->lock);
+
+    guac_ipmi_worker_free_config(&worker->config);
+    return NULL;
+
+}
+
+guac_ipmi_worker* guac_ipmi_worker_create(guac_client* client) {
+
+    guac_ipmi_worker* worker = guac_mem_zalloc(sizeof(guac_ipmi_worker));
+
+    pthread_mutex_init(&worker->lock, NULL);
+    pthread_cond_init(&worker->cond, NULL);
+    worker->slot.state = GUAC_IPMI_WORKER_NOT_READY;
+    worker->slot.pending.type = GUAC_IPMI_JOB_NONE;
+    worker->slot.running = GUAC_IPMI_JOB_NONE;
+    worker->client = client;
+
+    if (guac_thread_create(&worker->thread, guac_ipmi_worker_thread,
+                worker, "ipmi-chassis")) {
+        pthread_cond_destroy(&worker->cond);
+        pthread_mutex_destroy(&worker->lock);
+        guac_mem_free(worker);
+        return NULL;
+    }
+
+    return worker;
+
+}
+
+void guac_ipmi_worker_start(guac_ipmi_worker* worker,
+        const guac_ipmi_settings* settings, const guac_ipmi_job* first_job) {
+
+    pthread_mutex_lock(&worker->lock);
+
+    if (worker->slot.state != GUAC_IPMI_WORKER_NOT_READY) {
+        pthread_mutex_unlock(&worker->lock);
+        return;
+    }
+
+    guac_ipmi_chassis_config* config = &worker->config;
+    config->hostname = guac_strdup(settings->hostname);
+    config->username = guac_strdup(settings->username);
+    config->password = guac_strdup(settings->password);
+
+    if (settings->k_g != NULL) {
+        config->k_g = guac_mem_alloc(settings->k_g_length);
+        memcpy(config->k_g, settings->k_g, settings->k_g_length);
+        config->k_g_length = settings->k_g_length;
+    }
+
+    config->privilege_level = settings->privilege_level;
+    config->cipher_suite = settings->cipher_suite;
+    config->encryption_policy = settings->encryption_policy;
+    config->chassis_workaround_flags = settings->chassis_workaround_flags;
+    config->chassis_timeout = settings->chassis_timeout;
+    config->chassis_retransmission_timeout =
+        settings->chassis_retransmission_timeout;
+    config->log_handler = guac_ipmi_worker_log;
+    config->log_data = worker;
+
+    if (first_job != NULL)
+        worker->slot.pending = *first_job;
+
+    worker->slot.state = GUAC_IPMI_WORKER_READY;
+    pthread_cond_broadcast(&worker->cond);
+    pthread_mutex_unlock(&worker->lock);
+
+}
+
+guac_ipmi_submit_result guac_ipmi_worker_submit(guac_ipmi_worker* worker,
+        const guac_ipmi_job* job) {
+
+    pthread_mutex_lock(&worker->lock);
+    guac_ipmi_submit_result result =
+        guac_ipmi_worker_slot_submit(&worker->slot, job);
+    if (result == GUAC_IPMI_SUBMIT_OK)
+        pthread_cond_broadcast(&worker->cond);
+    pthread_mutex_unlock(&worker->lock);
+
+    return result;
+
+}
+
+void guac_ipmi_worker_stop(guac_ipmi_worker* worker) {
+
+    pthread_mutex_lock(&worker->lock);
+
+    /* From here on, no job starts, no result is delivered, nothing is
+     * logged, and a running System Event Log read stops at its next record */
+    worker->slot.state = GUAC_IPMI_WORKER_STOPPED;
+    pthread_cond_broadcast(&worker->cond);
+
+    /* Every user has left, so a delivery in progress fails fast */
+    while (worker->delivering)
+        pthread_cond_wait(&worker->cond, &worker->lock);
+
+    bool busy = (worker->slot.running != GUAC_IPMI_JOB_NONE);
+    pthread_mutex_unlock(&worker->lock);
+
+    /* An idle worker exits at once */
+    if (!busy) {
+        guac_thread_join(&worker->thread, NULL);
+        pthread_cond_destroy(&worker->cond);
+        pthread_mutex_destroy(&worker->lock);
+        guac_mem_free(worker);
+        return;
+    }
+
+    /* A worker blocked in libfreeipmi cannot be interrupted, and waiting for
+     * it could exceed guacd's teardown deadline. Leave it to exit on its own
+     * once its chassis session returns or times out; the worker structure is
+     * leaked deliberately, as the thread still uses it, and the BMC session is
+     * left to time out on the BMC. */
+    guac_client_log(worker->client, GUAC_LOG_DEBUG, "Chassis operation still "
+            "in progress; leaving it to finish in the background.");
+    guac_thread_detach(&worker->thread);
+
+}

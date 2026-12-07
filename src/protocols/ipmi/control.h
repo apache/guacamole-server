@@ -20,6 +20,9 @@
 #ifndef GUAC_IPMI_CONTROL_H
 #define GUAC_IPMI_CONTROL_H
 
+#include "chassis.h"
+
+#include <guacamole/client.h>
 #include <guacamole/user.h>
 
 #include <stdbool.h>
@@ -95,6 +98,61 @@ typedef struct guac_ipmi_control_stream {
  *     The arbitrary data passed to guac_ipmi_control_feed().
  */
 typedef void guac_ipmi_control_line_handler(const char* line, void* data);
+
+/**
+ * Pushes a state message to the given user, carrying the SOL health and,
+ * optionally, the chassis power state. A message without a power state lets
+ * the client keep its last-known value, so health-only updates never regress
+ * the displayed power state to "unknown".
+ *
+ * @param user
+ *     The user to which the state message should be sent.
+ *
+ * @param client
+ *     The guac_client associated with the IPMI connection.
+ *
+ * @param include_power
+ *     Whether the message carries a power state.
+ *
+ * @param power
+ *     The power state to send, if include_power is true.
+ */
+void guac_ipmi_control_send_state(guac_user* user, guac_client* client,
+        bool include_power, guac_ipmi_power_state power);
+
+/**
+ * Pushes a command result message to the given user.
+ *
+ * @param user
+ *     The user to which the result message should be sent.
+ *
+ * @param id
+ *     The opaque command identifier echoed back to the client.
+ *
+ * @param ok
+ *     Non-zero if the command succeeded, zero if it failed.
+ *
+ * @param message
+ *     A human-readable description of the result.
+ */
+void guac_ipmi_control_send_result(guac_user* user, const char* id,
+        bool ok, const char* message);
+
+/**
+ * Pushes the System Event Log, or the reason it could not be read, to the
+ * given user.
+ *
+ * @param user
+ *     The user to which the System Event Log should be sent.
+ *
+ * @param text
+ *     The formatted System Event Log, or NULL if it could not be read.
+ *
+ * @param error
+ *     A human-readable description of the failure, sent if text is NULL.
+ */
+void guac_ipmi_control_send_sel(guac_user* user, const char* text,
+        const char* error);
 
 /**
  * Pushes the current control-channel state to all currently-connected users of

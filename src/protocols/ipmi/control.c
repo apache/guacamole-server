@@ -20,12 +20,14 @@
 #include "chassis.h"
 #include "control.h"
 #include "ipmi.h"
+#include "worker.h"
 
 #include <guacamole/client.h>
 #include <guacamole/mem.h>
 #include <guacamole/protocol.h>
 #include <guacamole/socket.h>
 #include <guacamole/stream.h>
+#include <guacamole/string.h>
 #include <guacamole/user.h>
 
 #include <ipmiconsole.h>
@@ -39,12 +41,6 @@
  * The interval, in seconds, the chassis identify LED is activated for.
  */
 #define GUAC_IPMI_CONTROL_IDENTIFY_INTERVAL 15
-
-/**
- * The maximum size, in bytes, of the buffer used to render the System Event
- * Log for a control-channel response.
- */
-#define GUAC_IPMI_CONTROL_SEL_LENGTH 8192
 
 void guac_ipmi_control_json_escape(char* dst, int dstlen,
         const char* src) {
@@ -182,26 +178,8 @@ static void guac_ipmi_control_send(guac_user* user, const char* json) {
 
 }
 
-/**
- * Pushes a state message to the given user. If query is true, the current
- * power state is actively read from the BMC (which may take several seconds)
- * and included in the message; otherwise only the SOL health is sent, leaving
- * the client's last-known power value untouched. This lets health-only updates
- * (initial state, and the broadcast when SOL connects/disconnects) refresh the
- * connection badge without regressing the displayed power state to "unknown".
- *
- * @param user
- *     The user to which the state message should be sent.
- *
- * @param client
- *     The guac_client associated with the IPMI connection.
- *
- * @param query
- *     Non-zero to actively read the chassis power state from the BMC and
- *     include it in the message; zero to send only the SOL health.
- */
-static void guac_ipmi_control_send_state(guac_user* user, guac_client* client,
-        bool query) {
+void guac_ipmi_control_send_state(guac_user* user, guac_client* client,
+        bool include_power, guac_ipmi_power_state power) {
 
     guac_ipmi_client* ipmi_client = (guac_ipmi_client*) client->data;
 
@@ -214,23 +192,17 @@ static void guac_ipmi_control_send_state(guac_user* user, guac_client* client,
 
     char json[256];
 
-    if (query) {
+    if (include_power) {
 
-        /* Actively read the chassis power state from the BMC, which opens a
-         * short-lived session and may block for several seconds */
-        const char* power = "unknown";
-        char status[128];
-        guac_ipmi_power_state power_state =
-            guac_ipmi_chassis_status(client, status, sizeof(status));
-
-        if (power_state == GUAC_IPMI_POWER_STATE_ON)
-            power = "on";
-        else if (power_state == GUAC_IPMI_POWER_STATE_OFF)
-            power = "off";
+        const char* power_name = "unknown";
+        if (power == GUAC_IPMI_POWER_STATE_ON)
+            power_name = "on";
+        else if (power == GUAC_IPMI_POWER_STATE_OFF)
+            power_name = "off";
 
         snprintf(json, sizeof(json),
                 "{\"type\":\"state\",\"power\":\"%s\",\"health\":\"%s\"}",
-                power, health);
+                power_name, health);
 
     }
 
@@ -259,7 +231,8 @@ static void guac_ipmi_control_send_state(guac_user* user, guac_client* client,
 static void* guac_ipmi_control_broadcast_state_callback(guac_user* user,
         void* data) {
 
-    guac_ipmi_control_send_state(user, (guac_client*) data, false);
+    guac_ipmi_control_send_state(user, (guac_client*) data, false,
+            GUAC_IPMI_POWER_STATE_UNKNOWN);
     return NULL;
 
 }
@@ -271,22 +244,7 @@ void guac_ipmi_control_broadcast_state(guac_client* client) {
 
 }
 
-/**
- * Pushes a command result message to the given user.
- *
- * @param user
- *     The user to which the result message should be sent.
- *
- * @param id
- *     The opaque command identifier echoed back to the client.
- *
- * @param ok
- *     Non-zero if the command succeeded, zero if it failed.
- *
- * @param message
- *     A human-readable description of the result.
- */
-static void guac_ipmi_control_send_result(guac_user* user, const char* id,
+void guac_ipmi_control_send_result(guac_user* user, const char* id,
         bool ok, const char* message) {
 
     char id_esc[128], msg_esc[256], json[512];
@@ -300,39 +258,35 @@ static void guac_ipmi_control_send_result(guac_user* user, const char* id,
 
 }
 
-/**
- * Reads the System Event Log and pushes it to the given user. The entries are
- * currently delivered as a preformatted text field; structured per-entry
- * delivery is a planned refinement.
- *
- * @param user
- *     The user to which the System Event Log should be sent.
- *
- * @param client
- *     The guac_client associated with the IPMI connection.
- */
-static void guac_ipmi_control_send_sel(guac_user* user, guac_client* client) {
+void guac_ipmi_control_send_sel(guac_user* user, const char* text,
+        const char* error) {
 
-    char* sel = guac_mem_alloc(GUAC_IPMI_CONTROL_SEL_LENGTH);
-    char* json = guac_mem_alloc(GUAC_IPMI_CONTROL_SEL_LENGTH * 2);
+    char* json;
 
-    /* On a successful read, JSON-escape the rendered log into the "text" field;
-     * the escaped form may be up to twice the size of the raw log */
-    if (guac_ipmi_chassis_sel(client, sel, GUAC_IPMI_CONTROL_SEL_LENGTH) == 0) {
-        char* esc = guac_mem_alloc(GUAC_IPMI_CONTROL_SEL_LENGTH * 2);
-        guac_ipmi_control_json_escape(esc, GUAC_IPMI_CONTROL_SEL_LENGTH * 2, sel);
-        snprintf(json, GUAC_IPMI_CONTROL_SEL_LENGTH * 2,
-                "{\"type\":\"sel\",\"text\":\"%s\"}", esc);
+    /* JSON-escape the rendered log into the "text" field; the escaped form may
+     * be up to twice the size of the raw log */
+    if (text != NULL) {
+        int esc_length = (int) strlen(text) * 2 + 3;
+        char* esc = guac_mem_alloc(esc_length);
+        guac_ipmi_control_json_escape(esc, esc_length, text);
+        int json_length = esc_length + 32;
+        json = guac_mem_alloc(json_length);
+        snprintf(json, json_length, "{\"type\":\"sel\",\"text\":\"%s\"}",
+                esc);
         guac_mem_free(esc);
     }
 
     /* Otherwise report the failure to the client rather than an empty log */
-    else
-        snprintf(json, GUAC_IPMI_CONTROL_SEL_LENGTH * 2,
-                "{\"type\":\"sel\",\"error\":\"Unable to read System Event Log.\"}");
+    else {
+        char esc[256];
+        guac_ipmi_control_json_escape(esc, sizeof(esc), error);
+        int json_length = sizeof(esc) + 32;
+        json = guac_mem_alloc(json_length);
+        snprintf(json, json_length, "{\"type\":\"sel\",\"error\":\"%s\"}",
+                esc);
+    }
 
     guac_ipmi_control_send(user, json);
-    guac_mem_free(sel);
     guac_mem_free(json);
 
 }
@@ -356,41 +310,6 @@ static guac_ipmi_power_action guac_ipmi_control_power_action(const char* cmd) {
     if (strcmp(cmd, "soft-shutdown") == 0)        return GUAC_IPMI_POWER_SOFT_SHUTDOWN;
     if (strcmp(cmd, "diagnostic-interrupt") == 0) return GUAC_IPMI_POWER_DIAGNOSTIC_INTERRUPT;
     return GUAC_IPMI_POWER_NONE;
-}
-
-/**
- * Attempts to acquire the shared chassis operation lock, so control-channel
- * operations never run overlapping BMC sessions.
- *
- * @param ipmi_client
- *     The guac_ipmi_client whose chassis operation lock should be acquired.
- *
- * @return
- *     Non-zero if the lock was acquired, zero if a chassis operation was
- *     already in progress.
- */
-static int guac_ipmi_control_try_acquire(guac_ipmi_client* ipmi_client) {
-    int acquired = 0;
-    pthread_mutex_lock(&ipmi_client->chassis_lock);
-    if (!ipmi_client->chassis_busy) {
-        ipmi_client->chassis_busy = true;
-        acquired = 1;
-    }
-    pthread_mutex_unlock(&ipmi_client->chassis_lock);
-    return acquired;
-}
-
-/**
- * Releases the shared chassis operation lock previously acquired with
- * guac_ipmi_control_try_acquire().
- *
- * @param ipmi_client
- *     The guac_ipmi_client whose chassis operation lock should be released.
- */
-static void guac_ipmi_control_release(guac_ipmi_client* ipmi_client) {
-    pthread_mutex_lock(&ipmi_client->chassis_lock);
-    ipmi_client->chassis_busy = false;
-    pthread_mutex_unlock(&ipmi_client->chassis_lock);
 }
 
 /**
@@ -428,46 +347,63 @@ static void guac_ipmi_control_dispatch(guac_user* user, const char* line) {
         return;
     }
 
-    /* Every remaining command opens a short-lived chassis session to the BMC.
-     * Serialize them all — status/SEL reads included — with each other, so a
-     * single connection cannot open many concurrent
-     * RMCP+ sessions and exhaust the BMC's session slots. */
-    if (!guac_ipmi_control_try_acquire(ipmi_client)) {
-        guac_ipmi_control_send_result(user, id, false,
-                "Another operation is already in progress.");
-        return;
-    }
+    /* Every remaining command is a chassis operation, which is only queued
+     * here for the chassis worker. Nothing in this handler waits for the
+     * BMC; the result is sent once the worker has performed the operation. */
+    guac_ipmi_job job;
+    memset(&job, 0, sizeof(job));
+    guac_ipmi_job_set_requester(&job, user);
+    guac_strlcpy(job.request_id, id, sizeof(job.request_id));
 
-    /* Resolve any power action up front so that it can be tested as one branch
-     * among the others; GUAC_IPMI_POWER_NONE means the command is either one of
-     * the non-power commands handled below or not a valid command at all */
     guac_ipmi_power_action action = guac_ipmi_control_power_action(command);
 
     if (strcmp(command, "refresh-status") == 0 || strcmp(command, "status") == 0)
-        guac_ipmi_control_send_state(user, client, true);
+        job.type = GUAC_IPMI_JOB_STATUS;
 
     else if (strcmp(command, "read-sel") == 0)
-        guac_ipmi_control_send_sel(user, client);
+        job.type = GUAC_IPMI_JOB_SEL;
 
     else if (strcmp(command, "identify") == 0) {
-        int ok = guac_ipmi_chassis_identify(client,
-                GUAC_IPMI_CONTROL_IDENTIFY_INTERVAL) == 0;
-        guac_ipmi_control_send_result(user, id, ok,
-                ok ? "Identify LED activated." : "Unable to activate identify LED.");
+        job.type = GUAC_IPMI_JOB_IDENTIFY;
+        job.identify_interval = GUAC_IPMI_CONTROL_IDENTIFY_INTERVAL;
     }
 
     else if (action != GUAC_IPMI_POWER_NONE) {
-        int ok = guac_ipmi_chassis_power(client, action) == 0;
-        guac_ipmi_control_send_result(user, id, ok,
-                ok ? "Command sent successfully." : "Command failed.");
+        job.type = GUAC_IPMI_JOB_POWER;
+        job.action = action;
     }
 
     /* The command matched nothing; reject it rather than infer intent, as guacd
      * may be driven by any client implementation */
-    else
+    else {
         guac_ipmi_control_send_result(user, id, false, "Unknown command.");
+        return;
+    }
 
-    guac_ipmi_control_release(ipmi_client);
+    /* Only one chassis operation runs at a time, so that a single connection
+     * cannot open many concurrent RMCP+ sessions and exhaust the BMC's session
+     * slots */
+    switch (guac_ipmi_worker_submit(ipmi_client->worker, &job)) {
+
+        case GUAC_IPMI_SUBMIT_OK:
+            break;
+
+        case GUAC_IPMI_SUBMIT_BUSY:
+            guac_ipmi_control_send_result(user, id, false,
+                    "Another operation is already in progress.");
+            break;
+
+        case GUAC_IPMI_SUBMIT_NOT_READY:
+            guac_ipmi_control_send_result(user, id, false,
+                    "Not connected yet.");
+            break;
+
+        case GUAC_IPMI_SUBMIT_STOPPED:
+            guac_ipmi_control_send_result(user, id, false,
+                    "The connection is closing.");
+            break;
+
+    }
 
 }
 
@@ -595,6 +531,7 @@ void guac_ipmi_control_open(guac_user* user, guac_stream* stream) {
     /* Send an immediate, non-blocking state so the client has something to
      * render; the client may request an authoritative value with
      * "refresh-status". */
-    guac_ipmi_control_send_state(user, user->client, false);
+    guac_ipmi_control_send_state(user, user->client, false,
+            GUAC_IPMI_POWER_STATE_UNKNOWN);
 
 }

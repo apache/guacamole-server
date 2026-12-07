@@ -40,7 +40,8 @@ libguac_client_ipmi_la_SOURCES = \
     ipmi.c                       \
     pipe.c                       \
     settings.c                   \
-    user.c
+    user.c                       \
+    worker.c
 
 noinst_HEADERS =     \
     argv.h           \
@@ -53,7 +54,8 @@ noinst_HEADERS =     \
     pipe.h           \
     settings.h       \
     settings-parse.h \
-    user.h
+    user.h           \
+    worker.h
 
 libguac_client_ipmi_la_CFLAGS = \
     -Werror -Wall -Iinclude     \
@@ -65,7 +67,8 @@ libguac_client_ipmi_la_LIBADD = \
     @COMMON_LTLIB@              \
     @LIBGUAC_LTLIB@            \
     @TERMINAL_LTLIB@           \
-    @IPMI_LIBS@
+    @IPMI_LIBS@                \
+    @DL_LIBS@
 
 libguac_client_ipmi_la_LDFLAGS = \
     -version-info 0:0:0          \

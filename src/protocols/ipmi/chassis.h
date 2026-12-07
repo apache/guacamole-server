@@ -24,7 +24,119 @@
 
 #include <guacamole/client.h>
 
+#include <stdarg.h>
 #include <stdbool.h>
+
+/**
+ * The value returned by guac_ipmi_chassis_sel() when the System Event Log walk
+ * was stopped early by its cancel check.
+ */
+#define GUAC_IPMI_CHASSIS_CANCELLED 2
+
+/**
+ * Handler receiving the log messages produced by chassis operations.
+ *
+ * @param data
+ *     The log_data of the guac_ipmi_chassis_config in use.
+ *
+ * @param level
+ *     The level of the message.
+ *
+ * @param format
+ *     A printf-style format string.
+ *
+ * @param args
+ *     The arguments of the format string.
+ */
+typedef void guac_ipmi_chassis_log_handler(void* data,
+        guac_client_log_level level, const char* format, va_list args);
+
+/**
+ * Function polled by a long-running chassis operation to determine whether it
+ * should stop early.
+ *
+ * @param data
+ *     The arbitrary data passed alongside the function.
+ *
+ * @return
+ *     Non-zero if the operation should stop, zero otherwise.
+ */
+typedef int guac_ipmi_chassis_cancel_check(void* data);
+
+/**
+ * Everything needed to open a chassis (IPMI 2.0 out-of-band) session with the
+ * BMC. Chassis operations read only this structure, never the connection
+ * settings or any other connection state, so that they can run on a thread
+ * which may outlive the connection.
+ */
+typedef struct guac_ipmi_chassis_config {
+
+    /**
+     * The hostname or IP address of the BMC.
+     */
+    char* hostname;
+
+    /**
+     * The username to authenticate with, or NULL.
+     */
+    char* username;
+
+    /**
+     * The password to authenticate with, or NULL.
+     */
+    char* password;
+
+    /**
+     * The BMC key (K_g), which may contain null bytes, or NULL.
+     */
+    char* k_g;
+
+    /**
+     * The length of k_g, in bytes.
+     */
+    int k_g_length;
+
+    /**
+     * The privilege level to request.
+     */
+    guac_ipmi_privilege_level privilege_level;
+
+    /**
+     * The RMCP+ cipher suite ID.
+     */
+    int cipher_suite;
+
+    /**
+     * The encryption policy, checked again before any session is opened.
+     */
+    guac_ipmi_encryption_policy encryption_policy;
+
+    /**
+     * The libfreeipmi (IPMI_WORKAROUND_FLAGS_OUTOFBAND_2_0_*) workaround flags.
+     */
+    unsigned int chassis_workaround_flags;
+
+    /**
+     * The session timeout, in milliseconds.
+     */
+    int chassis_timeout;
+
+    /**
+     * The packet retransmission timeout, in milliseconds.
+     */
+    int chassis_retransmission_timeout;
+
+    /**
+     * The handler receiving log messages, or NULL to discard them.
+     */
+    guac_ipmi_chassis_log_handler* log_handler;
+
+    /**
+     * The arbitrary data passed to log_handler.
+     */
+    void* log_data;
+
+} guac_ipmi_chassis_config;
 
 /**
  * The chassis power state as reported by the BMC, decoded from the chassis
@@ -44,13 +156,13 @@ typedef enum guac_ipmi_power_state {
 } guac_ipmi_power_state;
 
 /**
- * Performs the given chassis power action against the BMC associated with the
- * given client. A short-lived IPMI 2.0 out-of-band session, separate from the
- * Serial-over-LAN session, is opened to issue the command and closed
- * immediately afterward.
+ * Performs the given chassis power action against the BMC described by the
+ * given chassis configuration. A short-lived IPMI 2.0 out-of-band session,
+ * separate from the Serial-over-LAN session, is opened to issue the command
+ * and closed immediately afterward.
  *
- * @param client
- *     The guac_client whose settings describe the BMC to connect to.
+ * @param config
+ *     The chassis configuration describing the BMC to connect to.
  *
  * @param action
  *     The power action to perform. GUAC_IPMI_POWER_NONE is a no-op which
@@ -59,15 +171,16 @@ typedef enum guac_ipmi_power_state {
  * @return
  *     Zero if the action was issued successfully, non-zero otherwise.
  */
-int guac_ipmi_chassis_power(guac_client* client,
+int guac_ipmi_chassis_power(const guac_ipmi_chassis_config* config,
         guac_ipmi_power_action action);
 
 /**
- * Applies a boot device override against the BMC associated with the given
- * client, affecting either the next boot only or all subsequent boots.
+ * Applies a boot device override against the BMC described by the given
+ * chassis configuration, affecting either the next boot only or all
+ * subsequent boots.
  *
- * @param client
- *     The guac_client whose settings describe the BMC to connect to.
+ * @param config
+ *     The chassis configuration describing the BMC to connect to.
  *
  * @param device
  *     The boot device to force. GUAC_IPMI_BOOT_NONE is a no-op which returns
@@ -80,15 +193,15 @@ int guac_ipmi_chassis_power(guac_client* client,
  * @return
  *     Zero if the override was applied successfully, non-zero otherwise.
  */
-int guac_ipmi_chassis_set_boot_device(guac_client* client,
+int guac_ipmi_chassis_set_boot_device(const guac_ipmi_chassis_config* config,
         guac_ipmi_boot_device device, bool persistent);
 
 /**
  * Retrieves the current chassis power status from the BMC, writing a
  * human-readable, single-line summary into the given buffer.
  *
- * @param client
- *     The guac_client whose settings describe the BMC to connect to.
+ * @param config
+ *     The chassis configuration describing the BMC to connect to.
  *
  * @param buffer
  *     The buffer into which the status summary should be written.
@@ -101,14 +214,14 @@ int guac_ipmi_chassis_set_boot_device(guac_client* client,
  *     status could not be retrieved, in which case the given buffer is left
  *     untouched.
  */
-guac_ipmi_power_state guac_ipmi_chassis_status(guac_client* client,
-        char* buffer, int size);
+guac_ipmi_power_state guac_ipmi_chassis_status(
+        const guac_ipmi_chassis_config* config, char* buffer, int size);
 
 /**
  * Activates the chassis identify LED for the given duration.
  *
- * @param client
- *     The guac_client whose settings describe the BMC to connect to.
+ * @param config
+ *     The chassis configuration describing the BMC to connect to.
  *
  * @param interval
  *     The number of seconds the identify LED should remain on.
@@ -117,14 +230,15 @@ guac_ipmi_power_state guac_ipmi_chassis_status(guac_client* client,
  *     Zero if the identify command was issued successfully, non-zero
  *     otherwise.
  */
-int guac_ipmi_chassis_identify(guac_client* client, int interval);
+int guac_ipmi_chassis_identify(const guac_ipmi_chassis_config* config,
+        int interval);
 
 /**
  * Reads the most recent entries from the BMC's System Event Log (SEL) and
  * writes them, one per line, into the given buffer as human-readable text.
  *
- * @param client
- *     The guac_client whose settings describe the BMC to connect to.
+ * @param config
+ *     The chassis configuration describing the BMC to connect to.
  *
  * @param buffer
  *     The buffer into which the formatted SEL entries should be written.
@@ -132,9 +246,20 @@ int guac_ipmi_chassis_identify(guac_client* client, int interval);
  * @param size
  *     The size of the given buffer, in bytes. Output is truncated to fit.
  *
+ * @param cancelled
+ *     A function polled before each record is formatted; once it returns
+ *     non-zero, the walk stops. May be NULL.
+ *
+ * @param cancel_data
+ *     Arbitrary data to pass to the cancel check.
+ *
  * @return
- *     Zero if the System Event Log was read successfully, non-zero otherwise.
+ *     Zero if the System Event Log was read successfully,
+ *     GUAC_IPMI_CHASSIS_CANCELLED if the cancel check stopped the walk, or
+ *     another non-zero value on failure.
  */
-int guac_ipmi_chassis_sel(guac_client* client, char* buffer, int size);
+int guac_ipmi_chassis_sel(const guac_ipmi_chassis_config* config,
+        char* buffer, int size, guac_ipmi_chassis_cancel_check* cancelled,
+        void* cancel_data);
 
 #endif

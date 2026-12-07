@@ -18,7 +18,6 @@
  */
 
 #include "chassis.h"
-#include "ipmi.h"
 #include "settings.h"
 
 #include <guacamole/client.h>
@@ -26,6 +25,7 @@
 #include <freeipmi/freeipmi.h>
 
 #include <errno.h>
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -58,7 +58,52 @@ typedef struct guac_ipmi_sel_state {
      */
     int total;
 
+    /**
+     * The function polled before each record to determine whether the walk
+     * should stop early, or NULL if it cannot be cancelled.
+     */
+    guac_ipmi_chassis_cancel_check* cancelled;
+
+    /**
+     * The arbitrary data passed to the cancel check.
+     */
+    void* cancel_data;
+
+    /**
+     * Whether the walk was stopped early by the cancel check.
+     */
+    bool was_cancelled;
+
 } guac_ipmi_sel_state;
+
+/**
+ * Logs a message through the log handler of the given chassis configuration,
+ * if it has one.
+ *
+ * @param config
+ *     The chassis configuration whose log handler should receive the message.
+ *
+ * @param level
+ *     The level of the message.
+ *
+ * @param format
+ *     A printf-style format string.
+ *
+ * @param ...
+ *     The arguments of the format string.
+ */
+static void guac_ipmi_chassis_log(const guac_ipmi_chassis_config* config,
+        guac_client_log_level level, const char* format, ...) {
+
+    if (config->log_handler == NULL)
+        return;
+
+    va_list args;
+    va_start(args, format);
+    config->log_handler(config->log_data, level, format, args);
+    va_end(args);
+
+}
 
 /**
  * Maps a guac_ipmi_privilege_level to the corresponding libfreeipmi
@@ -172,40 +217,39 @@ static int guac_ipmi_map_boot_device(guac_ipmi_boot_device device) {
 
 /**
  * Opens a short-lived IPMI 2.0 out-of-band session against the BMC described
- * by the given client's settings. The returned context must be closed with
+ * by the given chassis configuration. The returned context must be closed with
  * ipmi_ctx_close() and freed with ipmi_ctx_destroy() when no longer needed.
  *
- * @param client
- *     The guac_client whose settings describe the BMC to connect to.
+ * @param config
+ *     The chassis configuration describing the BMC to connect to.
  *
  * @return
  *     A connected ipmi_ctx_t on success, or NULL on failure (with an error
- *     logged on behalf of the client).
+ *     logged through the configuration's log handler).
  */
-static ipmi_ctx_t guac_ipmi_chassis_connect(guac_client* client) {
-
-    guac_ipmi_client* ipmi_client = (guac_ipmi_client*) client->data;
-    guac_ipmi_settings* settings = ipmi_client->settings;
+static ipmi_ctx_t guac_ipmi_chassis_connect(
+        const guac_ipmi_chassis_config* config) {
 
     /* Refuse to open a session at an unrecognized privilege level rather than
      * guessing one */
     int privilege_level =
-        guac_ipmi_map_privilege_level(settings->privilege_level);
+        guac_ipmi_map_privilege_level(config->privilege_level);
     if (privilege_level < 0) {
-        guac_client_log(client, GUAC_LOG_ERROR, "Invalid privilege level (%i) "
-                "for chassis command.", (int) settings->privilege_level);
+        guac_ipmi_chassis_log(config, GUAC_LOG_ERROR, "Invalid privilege "
+                "level (%i) for chassis command.",
+                (int) config->privilege_level);
         return NULL;
     }
 
     /* The encryption policy is enforced when the connection arguments are
      * parsed; refuse here as well so that no chassis session can ever be
      * opened in violation of it */
-    if (settings->encryption_policy == GUAC_IPMI_ENCRYPTION_REQUIRED
+    if (config->encryption_policy == GUAC_IPMI_ENCRYPTION_REQUIRED
             && !guac_ipmi_cipher_provides_confidentiality(
-                settings->cipher_suite)) {
-        guac_client_log(client, GUAC_LOG_ERROR, "Cipher suite %i does not "
-                "provide confidentiality, but the encryption policy requires "
-                "it; refusing chassis command.", settings->cipher_suite);
+                config->cipher_suite)) {
+        guac_ipmi_chassis_log(config, GUAC_LOG_ERROR, "Cipher suite %i does "
+                "not provide confidentiality, but the encryption policy "
+                "requires it; refusing chassis command.", config->cipher_suite);
         return NULL;
     }
 
@@ -214,30 +258,30 @@ static ipmi_ctx_t guac_ipmi_chassis_connect(guac_client* client) {
      * from which ipmi_ctx_errormsg() could report anything further) */
     ipmi_ctx_t ctx = ipmi_ctx_create();
     if (ctx == NULL) {
-        guac_client_log(client, GUAC_LOG_ERROR, "Unable to allocate IPMI "
+        guac_ipmi_chassis_log(config, GUAC_LOG_ERROR, "Unable to allocate IPMI "
                 "context for chassis command: %s", strerror(errno));
         return NULL;
     }
 
     /* The BMC key (K_g) is optional; its length is stored separately as it may
      * legitimately contain null bytes. */
-    const unsigned char* k_g = (const unsigned char*) settings->k_g;
-    unsigned int k_g_len = settings->k_g_length;
+    const unsigned char* k_g = (const unsigned char*) config->k_g;
+    unsigned int k_g_len = config->k_g_length;
 
     /* Open an IPMI 2.0 (RMCP+) out-of-band session using the configured
      * (always positive) chassis session and retransmission timeouts */
     if (ipmi_ctx_open_outofband_2_0(ctx,
-                settings->hostname,
-                settings->username,
-                settings->password,
+                config->hostname,
+                config->username,
+                config->password,
                 k_g, k_g_len,
                 (uint8_t) privilege_level,
-                (uint8_t) settings->cipher_suite,
-                (unsigned int) settings->chassis_timeout,
-                (unsigned int) settings->chassis_retransmission_timeout,
-                settings->chassis_workaround_flags,
+                (uint8_t) config->cipher_suite,
+                (unsigned int) config->chassis_timeout,
+                (unsigned int) config->chassis_retransmission_timeout,
+                config->chassis_workaround_flags,
                 0 /* flags */) < 0) {
-        guac_client_log(client, GUAC_LOG_ERROR,
+        guac_ipmi_chassis_log(config, GUAC_LOG_ERROR,
                 "Unable to open IPMI session for chassis command: %s",
                 ipmi_ctx_errormsg(ctx));
         ipmi_ctx_destroy(ctx);
@@ -259,7 +303,7 @@ static void guac_ipmi_chassis_disconnect(ipmi_ctx_t ctx) {
     ipmi_ctx_destroy(ctx);
 }
 
-int guac_ipmi_chassis_power(guac_client* client,
+int guac_ipmi_chassis_power(const guac_ipmi_chassis_config* config,
         guac_ipmi_power_action action) {
 
     /* A request for no action always succeeds */
@@ -269,12 +313,12 @@ int guac_ipmi_chassis_power(guac_client* client,
     /* Reject anything unrecognized before a session is even opened */
     int command = guac_ipmi_map_power_action(action);
     if (command < 0) {
-        guac_client_log(client, GUAC_LOG_ERROR, "Refusing to perform invalid "
-                "chassis power action (%i).", (int) action);
+        guac_ipmi_chassis_log(config, GUAC_LOG_ERROR, "Refusing to perform "
+                "invalid chassis power action (%i).", (int) action);
         return 1;
     }
 
-    ipmi_ctx_t ctx = guac_ipmi_chassis_connect(client);
+    ipmi_ctx_t ctx = guac_ipmi_chassis_connect(config);
     if (ctx == NULL)
         return 1;
 
@@ -284,7 +328,7 @@ int guac_ipmi_chassis_power(guac_client* client,
 
         if (ipmi_cmd_chassis_control(ctx,
                     (uint8_t) command, obj_cmd_rs) < 0)
-            guac_client_log(client, GUAC_LOG_ERROR,
+            guac_ipmi_chassis_log(config, GUAC_LOG_ERROR,
                     "Chassis control command failed: %s",
                     ipmi_ctx_errormsg(ctx));
         else
@@ -298,7 +342,7 @@ int guac_ipmi_chassis_power(guac_client* client,
 
 }
 
-int guac_ipmi_chassis_set_boot_device(guac_client* client,
+int guac_ipmi_chassis_set_boot_device(const guac_ipmi_chassis_config* config,
         guac_ipmi_boot_device device, bool persistent) {
 
     /* A request for no override always succeeds */
@@ -308,12 +352,12 @@ int guac_ipmi_chassis_set_boot_device(guac_client* client,
     /* Reject anything unrecognized before a session is even opened */
     int boot_device = guac_ipmi_map_boot_device(device);
     if (boot_device < 0) {
-        guac_client_log(client, GUAC_LOG_ERROR, "Refusing to apply invalid "
-                "boot device override (%i).", (int) device);
+        guac_ipmi_chassis_log(config, GUAC_LOG_ERROR, "Refusing to apply "
+                "invalid boot device override (%i).", (int) device);
         return 1;
     }
 
-    ipmi_ctx_t ctx = guac_ipmi_chassis_connect(client);
+    ipmi_ctx_t ctx = guac_ipmi_chassis_connect(config);
     if (ctx == NULL)
         return 1;
 
@@ -347,7 +391,7 @@ int guac_ipmi_chassis_set_boot_device(guac_client* client,
                     0 /* BIOS shared mode override (recommended setting) */,
                     0 /* device instance selector */,
                     obj_cmd_rs) < 0)
-            guac_client_log(client, GUAC_LOG_ERROR,
+            guac_ipmi_chassis_log(config, GUAC_LOG_ERROR,
                     "Set system boot options command failed: %s",
                     ipmi_ctx_errormsg(ctx));
         else
@@ -361,10 +405,10 @@ int guac_ipmi_chassis_set_boot_device(guac_client* client,
 
 }
 
-guac_ipmi_power_state guac_ipmi_chassis_status(guac_client* client,
-        char* buffer, int size) {
+guac_ipmi_power_state guac_ipmi_chassis_status(
+        const guac_ipmi_chassis_config* config, char* buffer, int size) {
 
-    ipmi_ctx_t ctx = guac_ipmi_chassis_connect(client);
+    ipmi_ctx_t ctx = guac_ipmi_chassis_connect(config);
     if (ctx == NULL)
         return GUAC_IPMI_POWER_STATE_UNKNOWN;
 
@@ -373,7 +417,7 @@ guac_ipmi_power_state guac_ipmi_chassis_status(guac_client* client,
     if (obj_cmd_rs != NULL) {
 
         if (ipmi_cmd_get_chassis_status(ctx, obj_cmd_rs) < 0)
-            guac_client_log(client, GUAC_LOG_ERROR,
+            guac_ipmi_chassis_log(config, GUAC_LOG_ERROR,
                     "Get chassis status command failed: %s",
                     ipmi_ctx_errormsg(ctx));
 
@@ -389,7 +433,7 @@ guac_ipmi_power_state guac_ipmi_chassis_status(guac_client* client,
              * unreadable. */
             if (fiid_obj_get(obj_cmd_rs, "current_power_state.power_is_on",
                         &power_is_on) < 0) {
-                guac_client_log(client, GUAC_LOG_ERROR,
+                guac_ipmi_chassis_log(config, GUAC_LOG_ERROR,
                         "Chassis status response missing power state.");
             }
             else {
@@ -418,9 +462,10 @@ guac_ipmi_power_state guac_ipmi_chassis_status(guac_client* client,
 
 }
 
-int guac_ipmi_chassis_identify(guac_client* client, int interval) {
+int guac_ipmi_chassis_identify(const guac_ipmi_chassis_config* config,
+        int interval) {
 
-    ipmi_ctx_t ctx = guac_ipmi_chassis_connect(client);
+    ipmi_ctx_t ctx = guac_ipmi_chassis_connect(config);
     if (ctx == NULL)
         return 1;
 
@@ -433,7 +478,7 @@ int guac_ipmi_chassis_identify(guac_client* client, int interval) {
 
         if (ipmi_cmd_chassis_identify(ctx, &interval_value,
                     &force_value, obj_cmd_rs) < 0)
-            guac_client_log(client, GUAC_LOG_ERROR,
+            guac_ipmi_chassis_log(config, GUAC_LOG_ERROR,
                     "Chassis identify command failed: %s",
                     ipmi_ctx_errormsg(ctx));
         else
@@ -458,11 +503,19 @@ int guac_ipmi_chassis_identify(guac_client* client, int interval) {
  *     A pointer to the guac_ipmi_sel_state accumulating formatted entries.
  *
  * @return
- *     Zero to continue parsing.
+ *     Zero to continue parsing, or -1 to stop parsing because the cancel check
+ *     reported that the walk should stop.
  */
 static int guac_ipmi_sel_callback(ipmi_sel_ctx_t sel_ctx, void* data) {
 
     guac_ipmi_sel_state* state = (guac_ipmi_sel_state*) data;
+
+    /* A negative return stops ipmi_sel_parse(), which then fails with
+     * IPMI_SEL_ERR_CALLBACK_ERROR */
+    if (state->cancelled != NULL && state->cancelled(state->cancel_data)) {
+        state->was_cancelled = true;
+        return -1;
+    }
     char* slot = state->lines[state->total % GUAC_IPMI_SEL_MAX_ENTRIES];
 
     /* Format "<id>  <date> <time>  <sensor>  <event>" using the current record.
@@ -478,9 +531,11 @@ static int guac_ipmi_sel_callback(ipmi_sel_ctx_t sel_ctx, void* data) {
 
 }
 
-int guac_ipmi_chassis_sel(guac_client* client, char* buffer, int size) {
+int guac_ipmi_chassis_sel(const guac_ipmi_chassis_config* config,
+        char* buffer, int size, guac_ipmi_chassis_cancel_check* cancelled,
+        void* cancel_data) {
 
-    ipmi_ctx_t ctx = guac_ipmi_chassis_connect(client);
+    ipmi_ctx_t ctx = guac_ipmi_chassis_connect(config);
     if (ctx == NULL)
         return 1;
 
@@ -493,6 +548,9 @@ int guac_ipmi_chassis_sel(guac_client* client, char* buffer, int size) {
 
         guac_ipmi_sel_state state;
         state.total = 0;
+        state.cancelled = cancelled;
+        state.cancel_data = cancel_data;
+        state.was_cancelled = false;
 
         if (ipmi_sel_parse(sel_ctx, IPMI_SEL_RECORD_ID_FIRST,
                     IPMI_SEL_RECORD_ID_LAST, guac_ipmi_sel_callback,
@@ -523,8 +581,11 @@ int guac_ipmi_chassis_sel(guac_client* client, char* buffer, int size) {
             result = 0;
         }
 
+        else if (state.was_cancelled)
+            result = GUAC_IPMI_CHASSIS_CANCELLED;
+
         else
-            guac_client_log(client, GUAC_LOG_ERROR,
+            guac_ipmi_chassis_log(config, GUAC_LOG_ERROR,
                     "Unable to read System Event Log: %s",
                     ipmi_sel_ctx_errormsg(sel_ctx));
 
@@ -532,7 +593,7 @@ int guac_ipmi_chassis_sel(guac_client* client, char* buffer, int size) {
     }
 
     else
-        guac_client_log(client, GUAC_LOG_ERROR,
+        guac_ipmi_chassis_log(config, GUAC_LOG_ERROR,
                 "Unable to create System Event Log context.");
 
     guac_ipmi_chassis_disconnect(ctx);
