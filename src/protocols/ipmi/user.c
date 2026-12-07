@@ -19,6 +19,7 @@
 
 #include "argv.h"
 #include "clipboard.h"
+#include "control.h"
 #include "input.h"
 #include "ipmi.h"
 #include "pipe.h"
@@ -29,8 +30,10 @@
 #include <guacamole/argv.h>
 #include <guacamole/client.h>
 #include <guacamole/socket.h>
+#include <guacamole/mem.h>
 #include <guacamole/user.h>
 
+#include <pthread.h>
 #include <string.h>
 
 int guac_ipmi_user_join_handler(guac_user* user, int argc, char** argv) {
@@ -50,7 +53,13 @@ int guac_ipmi_user_join_handler(guac_user* user, int argc, char** argv) {
     }
 
     /* Store settings at user level */
-    user->data = settings;
+    guac_ipmi_user* ipmi_user = guac_mem_zalloc(sizeof(guac_ipmi_user));
+    ipmi_user->settings = settings;
+    pthread_mutex_init(&ipmi_user->lock, NULL);
+    user->data = ipmi_user;
+
+    /* Every user, read-only included, receives the chassis state */
+    guac_ipmi_status_open(user);
 
     /* Connect via IPMI if owner */
     if (user->owner) {
@@ -103,11 +112,23 @@ int guac_ipmi_user_leave_handler(guac_user* user) {
     if (ipmi_client->term != NULL)
         guac_terminal_remove_user(ipmi_client->term, user);
 
+    guac_ipmi_user* ipmi_user = (guac_ipmi_user*) user->data;
+    if (ipmi_user == NULL)
+        return 0;
+
+    /* Abandon any System Event Log download still in progress */
+    guac_ipmi_control_free_sel_download(user);
+
+    if (ipmi_user->status_stream != NULL)
+        guac_user_free_stream(user, ipmi_user->status_stream);
+
     /* Free settings if not owner (owner settings will be freed with client) */
-    if (!user->owner) {
-        guac_ipmi_settings* settings = (guac_ipmi_settings*) user->data;
-        guac_ipmi_settings_free(settings);
-    }
+    if (!user->owner)
+        guac_ipmi_settings_free(ipmi_user->settings);
+
+    pthread_mutex_destroy(&ipmi_user->lock);
+    guac_mem_free(ipmi_user);
+    user->data = NULL;
 
     return 0;
 }

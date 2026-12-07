@@ -22,6 +22,7 @@
 
 #include "argv.h"
 #include "client.h"
+#include "control.h"
 #include "ipmi.h"
 #include "settings.h"
 #include "terminal/terminal.h"
@@ -67,6 +68,9 @@ static int guac_ipmi_join_pending_handler(guac_client* client) {
         guac_socket_flush(broadcast_socket);
     }
 
+    /* Resend the chassis state, in case it changed while they joined */
+    guac_ipmi_status_sync_pending(client);
+
     return 0;
 
 }
@@ -82,7 +86,8 @@ int guac_client_init(guac_client* client) {
 
     /* Init IPMI client */
     ipmi_client->console_fd = -1;
-    ipmi_client->sol_connected = false;
+    ipmi_client->sol_state = GUAC_IPMI_SOL_CONNECTING;
+    ipmi_client->power_state = GUAC_IPMI_POWER_STATE_UNKNOWN;
     ipmi_client->stopping = false;
     pthread_mutex_init(&ipmi_client->state_lock, NULL);
 

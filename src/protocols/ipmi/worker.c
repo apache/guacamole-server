@@ -34,11 +34,6 @@
 #include <string.h>
 
 /**
- * The size of the buffer receiving the formatted System Event Log, in bytes.
- */
-#define GUAC_IPMI_WORKER_SEL_LENGTH 8192
-
-/**
  * The size of the buffer receiving the human-readable chassis status summary,
  * in bytes.
  */
@@ -58,16 +53,32 @@ typedef struct guac_ipmi_job_outcome {
     int status;
 
     /**
-     * The chassis power state read by GUAC_IPMI_JOB_STATUS and
-     * GUAC_IPMI_JOB_CONNECT_ACTIONS.
+     * Whether a power state was read, to be broadcast to every user
+     * (GUAC_IPMI_JOB_STATUS, GUAC_IPMI_JOB_CONNECT_ACTIONS, and a successful
+     * GUAC_IPMI_JOB_POWER).
+     */
+    bool power_read;
+
+    /**
+     * The chassis power state read, if power_read is true.
      */
     guac_ipmi_power_state power;
 
     /**
-     * The formatted System Event Log read by a successful GUAC_IPMI_JOB_SEL,
-     * or NULL.
+     * The System Event Log text read by a successful GUAC_IPMI_JOB_SEL, or
+     * NULL. Ownership passes to the download once it starts.
      */
     char* sel_text;
+
+    /**
+     * The length of sel_text, in bytes.
+     */
+    int sel_length;
+
+    /**
+     * The number of entries in sel_text.
+     */
+    int sel_entries;
 
 } guac_ipmi_job_outcome;
 
@@ -84,7 +95,12 @@ typedef struct guac_ipmi_job_delivery {
     /**
      * The outcome of the job.
      */
-    const guac_ipmi_job_outcome* outcome;
+    guac_ipmi_job_outcome* outcome;
+
+    /**
+     * The hostname of the BMC, used to name System Event Log downloads.
+     */
+    const char* hostname;
 
     /**
      * Whether the result has been delivered to the requester yet.
@@ -286,8 +302,11 @@ static void guac_ipmi_worker_run(guac_ipmi_worker* worker,
     char status[GUAC_IPMI_WORKER_STATUS_LENGTH];
 
     outcome->status = 1;
+    outcome->power_read = false;
     outcome->power = GUAC_IPMI_POWER_STATE_UNKNOWN;
     outcome->sel_text = NULL;
+    outcome->sel_length = 0;
+    outcome->sel_entries = 0;
 
     guac_ipmi_worker_logf(worker, GUAC_LOG_DEBUG, "Running chassis job "
             "\"%s\" requested by \"%s\".", guac_ipmi_job_name(job->type),
@@ -295,13 +314,21 @@ static void guac_ipmi_worker_run(guac_ipmi_worker* worker,
 
     switch (job->type) {
 
+        /* Read the power state back after a successful action, so every user
+         * sees its effect */
         case GUAC_IPMI_JOB_POWER:
             outcome->status = guac_ipmi_chassis_power(config, job->action);
+            if (outcome->status == 0) {
+                outcome->power = guac_ipmi_chassis_status(config, status,
+                        sizeof(status));
+                outcome->power_read = true;
+            }
             break;
 
         case GUAC_IPMI_JOB_STATUS:
             outcome->power = guac_ipmi_chassis_status(config, status,
                     sizeof(status));
+            outcome->power_read = true;
             break;
 
         case GUAC_IPMI_JOB_IDENTIFY:
@@ -310,14 +337,10 @@ static void guac_ipmi_worker_run(guac_ipmi_worker* worker,
             break;
 
         case GUAC_IPMI_JOB_SEL:
-            outcome->sel_text = guac_mem_alloc(GUAC_IPMI_WORKER_SEL_LENGTH);
-            outcome->status = guac_ipmi_chassis_sel(config, outcome->sel_text,
-                    GUAC_IPMI_WORKER_SEL_LENGTH,
+            outcome->status = guac_ipmi_chassis_sel(config,
+                    job->sel_max_entries, &outcome->sel_text,
+                    &outcome->sel_length, &outcome->sel_entries,
                     guac_ipmi_worker_sel_cancelled, worker);
-            if (outcome->status != 0) {
-                guac_mem_free(outcome->sel_text);
-                outcome->sel_text = NULL;
-            }
             break;
 
         case GUAC_IPMI_JOB_BOOT:
@@ -345,6 +368,7 @@ static void guac_ipmi_worker_run(guac_ipmi_worker* worker,
              * user */
             outcome->power = guac_ipmi_chassis_status(config, status,
                     sizeof(status));
+            outcome->power_read = true;
             break;
 
         default:
@@ -355,51 +379,68 @@ static void guac_ipmi_worker_run(guac_ipmi_worker* worker,
 }
 
 /**
- * Writes the result of a job to the given user.
+ * Writes the "result" line of a job, and starts any System Event Log
+ * download, for the user which requested it.
  *
  * @param user
- *     The user to write the result to.
+ *     The user which requested the job.
  *
  * @param delivery
  *     The result being delivered.
  */
 static void guac_ipmi_worker_send(guac_user* user,
-        const guac_ipmi_job_delivery* delivery) {
+        guac_ipmi_job_delivery* delivery) {
 
     const guac_ipmi_job* job = delivery->job;
-    const guac_ipmi_job_outcome* outcome = delivery->outcome;
+    guac_ipmi_job_outcome* outcome = delivery->outcome;
     bool ok = (outcome->status == 0);
+    guac_ipmi_result_status status =
+        ok ? GUAC_IPMI_RESULT_OK : GUAC_IPMI_RESULT_ERROR;
 
     switch (job->type) {
 
         case GUAC_IPMI_JOB_POWER:
-            guac_ipmi_control_send_result(user, job->request_id, ok,
-                    ok ? "Command sent successfully." : "Command failed.");
+            guac_ipmi_status_send_result(user, job->request_id, status,
+                    ok ? "Command sent." : "Command failed.");
             break;
 
         case GUAC_IPMI_JOB_STATUS:
-        case GUAC_IPMI_JOB_CONNECT_ACTIONS:
-            guac_ipmi_control_send_state(user, user->client, true,
-                    outcome->power);
+            if (outcome->power == GUAC_IPMI_POWER_STATE_UNKNOWN)
+                guac_ipmi_status_send_result(user, job->request_id,
+                        GUAC_IPMI_RESULT_ERROR,
+                        "Unable to read the power state.");
+            else
+                guac_ipmi_status_send_result(user, job->request_id,
+                        GUAC_IPMI_RESULT_OK,
+                        outcome->power == GUAC_IPMI_POWER_STATE_ON
+                            ? "Power is on." : "Power is off.");
             break;
 
         case GUAC_IPMI_JOB_IDENTIFY:
-            guac_ipmi_control_send_result(user, job->request_id, ok,
+            guac_ipmi_status_send_result(user, job->request_id, status,
                     ok ? "Identify LED activated."
                        : "Unable to activate identify LED.");
             break;
 
+        /* The download takes ownership of the text */
         case GUAC_IPMI_JOB_SEL:
             if (outcome->status == GUAC_IPMI_CHASSIS_CANCELLED)
-                guac_ipmi_control_send_sel(user, NULL,
-                        "Cancelled by a power action.");
-            else
-                guac_ipmi_control_send_sel(user, outcome->sel_text,
+                guac_ipmi_status_send_result(user, job->request_id,
+                        GUAC_IPMI_RESULT_ERROR, "Cancelled by a power action.");
+            else if (!ok)
+                guac_ipmi_status_send_result(user, job->request_id,
+                        GUAC_IPMI_RESULT_ERROR,
                         "Unable to read System Event Log.");
+            else {
+                guac_ipmi_control_start_sel_download(user, job->request_id,
+                        delivery->hostname, outcome->sel_text,
+                        outcome->sel_length, outcome->sel_entries);
+                outcome->sel_text = NULL;
+            }
             break;
 
         case GUAC_IPMI_JOB_BOOT:
-            guac_ipmi_control_send_result(user, job->request_id, ok,
+            guac_ipmi_status_send_result(user, job->request_id, status,
                     ok ? "Boot device override applied."
                        : "Unable to apply boot device override.");
             break;
@@ -442,28 +483,11 @@ static void* guac_ipmi_worker_send_to_requester(guac_user* user,
 }
 
 /**
- * Callback for guac_client_foreach_user() and
- * guac_client_foreach_pending_user() which writes a result to every user.
- *
- * @param user
- *     The user being visited.
- *
- * @param data
- *     The guac_ipmi_job_delivery.
- *
- * @return
- *     Always NULL.
- */
-static void* guac_ipmi_worker_send_to_all(guac_user* user, void* data) {
-    guac_ipmi_worker_send(user, (guac_ipmi_job_delivery*) data);
-    return NULL;
-}
-
-/**
- * Delivers the result of a job: to every user (connected or pending) for
- * GUAC_IPMI_JOB_CONNECT_ACTIONS, or otherwise to the user which requested it,
- * if still present. Must be called with the worker's delivering flag set and
- * its lock released, so that slow users never delay submissions.
+ * Delivers the result of a job: any power state read goes to every user and
+ * pending user, and the "result" line (plus any download) to the user which
+ * requested the job, if still present. Must be called with the worker's
+ * delivering flag set and its lock released, so that slow users never delay
+ * submissions.
  *
  * @param worker
  *     The worker delivering the result.
@@ -475,23 +499,19 @@ static void* guac_ipmi_worker_send_to_all(guac_user* user, void* data) {
  *     The outcome of the job.
  */
 static void guac_ipmi_worker_deliver(guac_ipmi_worker* worker,
-        const guac_ipmi_job* job, const guac_ipmi_job_outcome* outcome) {
+        const guac_ipmi_job* job, guac_ipmi_job_outcome* outcome) {
 
     guac_ipmi_job_delivery delivery = {
         .job = job,
         .outcome = outcome,
+        .hostname = worker->config.hostname,
         .delivered = false
     };
 
     guac_client* client = worker->client;
 
-    if (job->type == GUAC_IPMI_JOB_CONNECT_ACTIONS) {
-        guac_client_foreach_user(client, guac_ipmi_worker_send_to_all,
-                &delivery);
-        guac_client_foreach_pending_user(client, guac_ipmi_worker_send_to_all,
-                &delivery);
-        return;
-    }
+    if (outcome->power_read)
+        guac_ipmi_status_set_power(client, outcome->power);
 
     if (job->requester_id[0] == '\0')
         return;

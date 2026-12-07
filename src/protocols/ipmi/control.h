@@ -23,45 +23,229 @@
 #include "chassis.h"
 
 #include <guacamole/client.h>
+#include <guacamole/stream.h>
 #include <guacamole/user.h>
 
 #include <stdbool.h>
+#include <stddef.h>
 
 /**
- * The name of the client-agnostic out-of-band control/status channel. A client
- * opens an inbound pipe stream with this name to send JSON commands, and the
- * server pushes JSON state/result/event messages back on outbound pipe streams
- * of the same name. This keeps chassis control and telemetry off the serial
- * console stream so any client (browser panel, native TUI) can render it
- * natively.
+ * The name of the inbound (client to server) pipe carrying chassis action
+ * requests. Each request is one line of plain text:
  *
- * Inbound (client -> server) messages are JSON objects, each terminated by a
- * newline, written to the client-opened pipe stream. A single inbound stream
- * may carry any number of commands:
+ *     request  = id SP action [SP arg] LF
+ *     id       = 1*16 ( ALPHA / DIGIT / "-" )
+ *     action   = "power-on" / "power-off" / "power-cycle" / "hard-reset"
+ *              / "soft-shutdown" / "diagnostic-interrupt"
+ *              / "identify" / "refresh-status" / "read-sel" / "break"
  *
- *     {"id":"<opaque>","type":"command","command":"power-cycle"}
- *
- * Outbound (server -> client) messages are sent one JSON object per pipe
- * stream, without a trailing newline; each outbound stream is ended right
- * after its single message:
- *
- *     {"type":"state","power":"on","health":"sol-connected"}
- *     {"type":"state","health":"sol-disconnected"}
- *     {"id":"<opaque>","type":"result","ok":true,"message":"..."}
- *     {"type":"sel","text":"..."}
- *     {"type":"sel","error":"..."}
- *
- * A "state" message omits "power" when the power state was not queried, in
- * which case the client should keep its last-known value.
+ * No action currently takes an argument. Every request is answered with a
+ * "result" line on the GUAC_IPMI_STATUS_PIPE_NAME pipe carrying its id.
  */
 #define GUAC_IPMI_CONTROL_PIPE_NAME "ipmi-control"
 
 /**
- * The maximum size, in bytes, of a single inbound control message (one line of
- * newline-delimited JSON), including its null terminator. Longer lines are
- * discarded in their entirety.
+ * The name of the outbound (server to client) pipe carrying connection state
+ * and request results, opened for every user when they join. Each line is
+ * plain text terminated by a newline:
+ *
+ *     version 1                       (always first)
+ *     access control|read-only|no-power
+ *     power on|off|unknown
+ *     sol connected|connecting|disconnected
+ *     identify <seconds>
+ *     result <id|-> ok|busy|denied|error <text>
+ *
+ * The server never waits for acknowledgements of this stream.
  */
-#define GUAC_IPMI_CONTROL_BUFFER_LENGTH 4096
+#define GUAC_IPMI_STATUS_PIPE_NAME "ipmi-status"
+
+/**
+ * The maximum length, in bytes, of an inbound request line, excluding its
+ * newline.
+ */
+#define GUAC_IPMI_CONTROL_LINE_LENGTH 256
+
+/**
+ * The size of the buffer reassembling an inbound request line, including its
+ * null terminator.
+ */
+#define GUAC_IPMI_CONTROL_BUFFER_LENGTH (GUAC_IPMI_CONTROL_LINE_LENGTH + 1)
+
+/**
+ * The maximum length of a request id, in characters.
+ */
+#define GUAC_IPMI_CONTROL_ID_LENGTH 16
+
+/**
+ * The maximum length, in bytes, of an outbound status line, including its
+ * newline.
+ */
+#define GUAC_IPMI_STATUS_LINE_LENGTH 256
+
+/**
+ * The interval, in seconds, the chassis identify LED is activated for.
+ */
+#define GUAC_IPMI_CONTROL_IDENTIFY_INTERVAL 15
+
+/**
+ * An action which may be requested over the GUAC_IPMI_CONTROL_PIPE_NAME pipe.
+ */
+typedef enum guac_ipmi_action {
+
+    /**
+     * Power the chassis on.
+     */
+    GUAC_IPMI_ACTION_POWER_ON,
+
+    /**
+     * Power the chassis off.
+     */
+    GUAC_IPMI_ACTION_POWER_OFF,
+
+    /**
+     * Power cycle the chassis.
+     */
+    GUAC_IPMI_ACTION_POWER_CYCLE,
+
+    /**
+     * Hard reset the chassis.
+     */
+    GUAC_IPMI_ACTION_HARD_RESET,
+
+    /**
+     * Ask the operating system to shut down (ACPI).
+     */
+    GUAC_IPMI_ACTION_SOFT_SHUTDOWN,
+
+    /**
+     * Pulse a diagnostic interrupt (NMI).
+     */
+    GUAC_IPMI_ACTION_DIAGNOSTIC_INTERRUPT,
+
+    /**
+     * Turn the chassis identify LED on for the identify interval.
+     */
+    GUAC_IPMI_ACTION_IDENTIFY,
+
+    /**
+     * Read the chassis power state.
+     */
+    GUAC_IPMI_ACTION_REFRESH_STATUS,
+
+    /**
+     * Read the System Event Log and send it to the user as a file.
+     */
+    GUAC_IPMI_ACTION_READ_SEL,
+
+    /**
+     * Send a serial break over the SOL session.
+     */
+    GUAC_IPMI_ACTION_BREAK
+
+} guac_ipmi_action;
+
+/**
+ * The outcome of parsing an inbound request line.
+ */
+typedef enum guac_ipmi_request_status {
+
+    /**
+     * The request is valid.
+     */
+    GUAC_IPMI_REQUEST_OK,
+
+    /**
+     * The line is not a request at all: the id is missing or invalid, the
+     * action is missing, or the line is too long. The id must not be used.
+     */
+    GUAC_IPMI_REQUEST_MALFORMED,
+
+    /**
+     * The id is valid but the action is not recognized.
+     */
+    GUAC_IPMI_REQUEST_UNKNOWN_ACTION,
+
+    /**
+     * The id and action are valid, but an argument was given to an action
+     * which takes none.
+     */
+    GUAC_IPMI_REQUEST_UNEXPECTED_ARGUMENT
+
+} guac_ipmi_request_status;
+
+/**
+ * The access a user has to chassis control, as announced in the "access"
+ * status line.
+ */
+typedef enum guac_ipmi_access {
+
+    /**
+     * The user may request any action.
+     */
+    GUAC_IPMI_ACCESS_CONTROL,
+
+    /**
+     * The user is read-only and may request nothing.
+     */
+    GUAC_IPMI_ACCESS_READ_ONLY,
+
+    /**
+     * The user may use the console but not control the chassis.
+     */
+    GUAC_IPMI_ACCESS_NO_POWER
+
+} guac_ipmi_access;
+
+/**
+ * The state of the SOL session, as announced in the "sol" status line.
+ */
+typedef enum guac_ipmi_sol_state {
+
+    /**
+     * The SOL session is being established.
+     */
+    GUAC_IPMI_SOL_CONNECTING,
+
+    /**
+     * The SOL session is established.
+     */
+    GUAC_IPMI_SOL_CONNECTED,
+
+    /**
+     * There is no SOL session.
+     */
+    GUAC_IPMI_SOL_DISCONNECTED
+
+} guac_ipmi_sol_state;
+
+/**
+ * The status of a request result, as announced in a "result" status line.
+ */
+typedef enum guac_ipmi_result_status {
+
+    /**
+     * The request succeeded.
+     */
+    GUAC_IPMI_RESULT_OK,
+
+    /**
+     * The request was refused because another operation is in progress, or
+     * the connection is not ready yet. It may be retried.
+     */
+    GUAC_IPMI_RESULT_BUSY,
+
+    /**
+     * The user may not perform the request.
+     */
+    GUAC_IPMI_RESULT_DENIED,
+
+    /**
+     * The request failed.
+     */
+    GUAC_IPMI_RESULT_ERROR
+
+} guac_ipmi_result_status;
 
 /**
  * Per-inbound-stream reassembly state for the control pipe.
@@ -69,7 +253,7 @@
 typedef struct guac_ipmi_control_stream {
 
     /**
-     * Buffer accumulating the current (possibly partial) inbound JSON line.
+     * Buffer accumulating the current (possibly partial) inbound line.
      */
     char buffer[GUAC_IPMI_CONTROL_BUFFER_LENGTH];
 
@@ -88,103 +272,25 @@ typedef struct guac_ipmi_control_stream {
 } guac_ipmi_control_stream;
 
 /**
- * Handler invoked by guac_ipmi_control_feed() for each complete inbound line.
+ * Handler invoked by guac_ipmi_control_feed_line() for each complete inbound
+ * line.
  *
  * @param line
  *     The complete, null-terminated line, excluding its newline. The buffer
  *     is reused once the handler returns.
  *
  * @param data
- *     The arbitrary data passed to guac_ipmi_control_feed().
+ *     The arbitrary data passed to guac_ipmi_control_feed_line().
  */
 typedef void guac_ipmi_control_line_handler(const char* line, void* data);
 
 /**
- * Pushes a state message to the given user, carrying the SOL health and,
- * optionally, the chassis power state. A message without a power state lets
- * the client keep its last-known value, so health-only updates never regress
- * the displayed power state to "unknown".
- *
- * @param user
- *     The user to which the state message should be sent.
- *
- * @param client
- *     The guac_client associated with the IPMI connection.
- *
- * @param include_power
- *     Whether the message carries a power state.
- *
- * @param power
- *     The power state to send, if include_power is true.
- */
-void guac_ipmi_control_send_state(guac_user* user, guac_client* client,
-        bool include_power, guac_ipmi_power_state power);
-
-/**
- * Pushes a command result message to the given user.
- *
- * @param user
- *     The user to which the result message should be sent.
- *
- * @param id
- *     The opaque command identifier echoed back to the client.
- *
- * @param ok
- *     Non-zero if the command succeeded, zero if it failed.
- *
- * @param message
- *     A human-readable description of the result.
- */
-void guac_ipmi_control_send_result(guac_user* user, const char* id,
-        bool ok, const char* message);
-
-/**
- * Pushes the System Event Log, or the reason it could not be read, to the
- * given user.
- *
- * @param user
- *     The user to which the System Event Log should be sent.
- *
- * @param text
- *     The formatted System Event Log, or NULL if it could not be read.
- *
- * @param error
- *     A human-readable description of the failure, sent if text is NULL.
- */
-void guac_ipmi_control_send_sel(guac_user* user, const char* text,
-        const char* error);
-
-/**
- * Pushes the current control-channel state to all currently-connected users of
- * the given client. The chassis power state is not actively queried.
- *
- * @param client
- *     The client whose users should receive the state update.
- */
-void guac_ipmi_control_broadcast_state(guac_client* client);
-
-/**
- * Sets up an inbound "ipmi-control" pipe stream just opened by the given user,
- * installing the blob/end handlers that parse and dispatch control commands,
- * and pushing an initial state message to the user.
- *
- * @param user
- *     The user which opened the control pipe.
- *
- * @param stream
- *     The inbound pipe stream.
- */
-void guac_ipmi_control_open(guac_user* user, guac_stream* stream);
-
-/**
  * Appends the given bytes to the reassembly state of an inbound control pipe
  * stream, invoking the given handler for each complete, non-empty line as its
- * terminating newline arrives. Lines may span any number of calls. A line too
- * long to fit within GUAC_IPMI_CONTROL_BUFFER_LENGTH is discarded entirely, up
- * to and including its newline, so that no fragment of it is ever passed to
- * the handler.
- *
- * Exposed (rather than file-static) so the framing can be unit-tested.
+ * terminating newline arrives. Lines may span any number of calls. A line
+ * longer than GUAC_IPMI_CONTROL_LINE_LENGTH is discarded entirely, up to and
+ * including its newline, so that no fragment of it is ever passed to the
+ * handler.
  *
  * @param cs
  *     The reassembly state of the inbound stream.
@@ -201,56 +307,258 @@ void guac_ipmi_control_open(guac_user* user, guac_stream* stream);
  * @param handler_data
  *     Arbitrary data to pass to the handler.
  */
-void guac_ipmi_control_feed(guac_ipmi_control_stream* cs, const char* data,
-        int length, guac_ipmi_control_line_handler* handler,
+void guac_ipmi_control_feed_line(guac_ipmi_control_stream* cs,
+        const char* data, int length, guac_ipmi_control_line_handler* handler,
         void* handler_data);
 
 /**
- * Escapes the given string into the body of a JSON string (without the
- * surrounding quotes), writing at most dstlen-1 bytes plus a NUL terminator.
- * Control characters other than the standard JSON escapes are dropped.
+ * Parses one inbound request line. This performs no I/O.
  *
- * Exposed (rather than file-static) so the parser can be unit-tested.
+ * @param line
+ *     The null-terminated line, excluding its newline.
  *
- * @param dst
- *     The buffer to which the escaped string should be written.
+ * @param id
+ *     The buffer receiving the request id. It is set to an empty string
+ *     unless the id is valid.
  *
- * @param dstlen
- *     The size of dst, in bytes.
+ * @param id_len
+ *     The size of the id buffer, which must be at least
+ *     GUAC_IPMI_CONTROL_ID_LENGTH + 1 bytes for any id to be accepted.
  *
- * @param src
- *     The null-terminated string to escape.
- */
-void guac_ipmi_control_json_escape(char* dst, int dstlen, const char* src);
-
-/**
- * Extracts the value of the given key from a flat JSON object into out. The
- * key is matched only when used as an object key (followed by a colon), so an
- * identical token appearing as a value is not matched.
- *
- * Quoted string values are unescaped as they are copied. Bare scalars (numbers,
- * true, false, and null) are copied literally, as clients are free to send
- * them. Object and array values are not supported and yield no match.
- *
- * Exposed (rather than file-static) so the parser can be unit-tested.
- *
- * @param json
- *     The null-terminated flat JSON object to search.
- *
- * @param key
- *     The key whose value should be extracted.
- *
- * @param out
- *     The buffer to which the extracted value should be written.
- *
- * @param outlen
- *     The size of out, in bytes.
+ * @param action
+ *     The variable receiving the action, set only when GUAC_IPMI_REQUEST_OK,
+ *     or GUAC_IPMI_REQUEST_UNEXPECTED_ARGUMENT is returned.
  *
  * @return
- *     Non-zero if the key was found and its value written to out, zero
- *     otherwise.
+ *     The outcome of parsing the line.
  */
-int guac_ipmi_control_json_get(const char* json, const char* key,
-        char* out, int outlen);
+guac_ipmi_request_status guac_ipmi_control_parse_request(const char* line,
+        char* id, size_t id_len, guac_ipmi_action* action);
+
+/**
+ * Formats the "version" status line.
+ *
+ * @param buffer
+ *     The buffer receiving the line, which is always null-terminated and,
+ *     if size is at least 2, newline-terminated.
+ *
+ * @param size
+ *     The size of the buffer, in bytes.
+ *
+ * @return
+ *     The length of the formatted line, excluding the null terminator.
+ */
+int guac_ipmi_status_format_version(char* buffer, int size);
+
+/**
+ * Formats an "access" status line.
+ *
+ * @param buffer
+ *     The buffer receiving the line, which is always null-terminated and,
+ *     if size is at least 2, newline-terminated.
+ *
+ * @param size
+ *     The size of the buffer, in bytes.
+ *
+ * @param access
+ *     The access to announce.
+ *
+ * @return
+ *     The length of the formatted line, excluding the null terminator.
+ */
+int guac_ipmi_status_format_access(char* buffer, int size,
+        guac_ipmi_access access);
+
+/**
+ * Formats a "power" status line.
+ *
+ * @param buffer
+ *     The buffer receiving the line, which is always null-terminated and,
+ *     if size is at least 2, newline-terminated.
+ *
+ * @param size
+ *     The size of the buffer, in bytes.
+ *
+ * @param power
+ *     The power state to announce.
+ *
+ * @return
+ *     The length of the formatted line, excluding the null terminator.
+ */
+int guac_ipmi_status_format_power(char* buffer, int size,
+        guac_ipmi_power_state power);
+
+/**
+ * Formats a "sol" status line.
+ *
+ * @param buffer
+ *     The buffer receiving the line, which is always null-terminated and,
+ *     if size is at least 2, newline-terminated.
+ *
+ * @param size
+ *     The size of the buffer, in bytes.
+ *
+ * @param sol
+ *     The SOL state to announce.
+ *
+ * @return
+ *     The length of the formatted line, excluding the null terminator.
+ */
+int guac_ipmi_status_format_sol(char* buffer, int size,
+        guac_ipmi_sol_state sol);
+
+/**
+ * Formats an "identify" status line.
+ *
+ * @param buffer
+ *     The buffer receiving the line, which is always null-terminated and,
+ *     if size is at least 2, newline-terminated.
+ *
+ * @param size
+ *     The size of the buffer, in bytes.
+ *
+ * @param seconds
+ *     The identify interval to announce, in seconds.
+ *
+ * @return
+ *     The length of the formatted line, excluding the null terminator.
+ */
+int guac_ipmi_status_format_identify(char* buffer, int size, int seconds);
+
+/**
+ * Formats a "result" status line. Control characters in the text are replaced
+ * with spaces, and the text is truncated as needed so that the line, newline
+ * included, fits the buffer.
+ *
+ * @param buffer
+ *     The buffer receiving the line, which is always null-terminated and,
+ *     if size is at least 2, newline-terminated.
+ *
+ * @param size
+ *     The size of the buffer, in bytes.
+ *
+ * @param id
+ *     The id of the request answered, or NULL or "" for none ("-").
+ *
+ * @param status
+ *     The status of the result.
+ *
+ * @param text
+ *     A human-readable description of the result, or NULL for none.
+ *
+ * @return
+ *     The length of the formatted line, excluding the null terminator.
+ */
+int guac_ipmi_status_format_result(char* buffer, int size, const char* id,
+        guac_ipmi_result_status status, const char* text);
+
+/**
+ * Opens the GUAC_IPMI_STATUS_PIPE_NAME pipe to a joining user and sends the
+ * "version", "access", "power", "sol" and "identify" lines. The user's
+ * guac_ipmi_user must already be stored in user->data.
+ *
+ * @param user
+ *     The joining user.
+ */
+void guac_ipmi_status_open(guac_user* user);
+
+/**
+ * Sends the current "power" and "sol" lines to every pending user, so that a
+ * state change made while they were joining is not missed.
+ *
+ * @param client
+ *     The client whose pending users should be synchronized.
+ */
+void guac_ipmi_status_sync_pending(guac_client* client);
+
+/**
+ * Records the chassis power state and announces it to every user and pending
+ * user.
+ *
+ * @param client
+ *     The client whose power state changed.
+ *
+ * @param power
+ *     The new power state.
+ */
+void guac_ipmi_status_set_power(guac_client* client,
+        guac_ipmi_power_state power);
+
+/**
+ * Records the SOL state and announces it to every user and pending user.
+ *
+ * @param client
+ *     The client whose SOL state changed.
+ *
+ * @param sol
+ *     The new SOL state.
+ */
+void guac_ipmi_status_set_sol(guac_client* client, guac_ipmi_sol_state sol);
+
+/**
+ * Sends a "result" line to the given user.
+ *
+ * @param user
+ *     The user to send the result to.
+ *
+ * @param id
+ *     The id of the request answered, or NULL or "" for none.
+ *
+ * @param status
+ *     The status of the result.
+ *
+ * @param text
+ *     A human-readable description of the result.
+ */
+void guac_ipmi_status_send_result(guac_user* user, const char* id,
+        guac_ipmi_result_status status, const char* text);
+
+/**
+ * Starts sending the given System Event Log text to the given user as a file
+ * download, paced by the user's acknowledgements, and reports the outcome
+ * with a "result" line. Only one download per user may be in progress.
+ *
+ * @param user
+ *     The user which requested the System Event Log.
+ *
+ * @param id
+ *     The id of the request.
+ *
+ * @param hostname
+ *     The hostname of the BMC, used in the file name.
+ *
+ * @param text
+ *     The System Event Log text. Ownership passes to this function, which
+ *     frees it when the download ends or cannot start.
+ *
+ * @param length
+ *     The length of the text, in bytes.
+ *
+ * @param entries
+ *     The number of entries in the text.
+ */
+void guac_ipmi_control_start_sel_download(guac_user* user, const char* id,
+        const char* hostname, char* text, int length, int entries);
+
+/**
+ * Frees any System Event Log download still in progress for the given user.
+ * Called when the user leaves.
+ *
+ * @param user
+ *     The leaving user.
+ */
+void guac_ipmi_control_free_sel_download(guac_user* user);
+
+/**
+ * Sets up an inbound GUAC_IPMI_CONTROL_PIPE_NAME pipe stream just opened by
+ * the given user, installing the handlers that parse and dispatch requests.
+ *
+ * @param user
+ *     The user which opened the control pipe.
+ *
+ * @param stream
+ *     The inbound pipe stream.
+ */
+void guac_ipmi_control_open(guac_user* user, guac_stream* stream);
 
 #endif

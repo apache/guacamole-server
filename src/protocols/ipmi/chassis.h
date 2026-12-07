@@ -234,17 +234,24 @@ int guac_ipmi_chassis_identify(const guac_ipmi_chassis_config* config,
         int interval);
 
 /**
- * Reads the most recent entries from the BMC's System Event Log (SEL) and
- * writes them, one per line, into the given buffer as human-readable text.
+ * Reads the BMC's System Event Log (SEL), keeping the most recent entries, and
+ * returns them as human-readable text, one entry per line, oldest first.
  *
  * @param config
  *     The chassis configuration describing the BMC to connect to.
  *
- * @param buffer
- *     The buffer into which the formatted SEL entries should be written.
+ * @param max_entries
+ *     The maximum number of entries to keep. Older entries are dropped.
  *
- * @param size
- *     The size of the given buffer, in bytes. Output is truncated to fit.
+ * @param text
+ *     Receives the newly-allocated, null-terminated text, which must be freed
+ *     with guac_mem_free(), or NULL on failure.
+ *
+ * @param length
+ *     Receives the length of the text, in bytes.
+ *
+ * @param entries
+ *     Receives the number of entries in the text.
  *
  * @param cancelled
  *     A function polled before each record is formatted; once it returns
@@ -259,7 +266,7 @@ int guac_ipmi_chassis_identify(const guac_ipmi_chassis_config* config,
  *     another non-zero value on failure.
  */
 int guac_ipmi_chassis_sel(const guac_ipmi_chassis_config* config,
-        char* buffer, int size, guac_ipmi_chassis_cancel_check* cancelled,
-        void* cancel_data);
+        int max_entries, char** text, int* length, int* entries,
+        guac_ipmi_chassis_cancel_check* cancelled, void* cancel_data);
 
 #endif

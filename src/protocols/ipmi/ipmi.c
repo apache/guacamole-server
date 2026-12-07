@@ -431,6 +431,7 @@ void* guac_ipmi_client_thread(void* data) {
     if (ctx == NULL) {
         /* Already aborted within __guac_ipmi_create_session(), if needed */
         ipmiconsole_engine_teardown(0);
+        guac_ipmi_status_set_sol(client, GUAC_IPMI_SOL_DISCONNECTED);
         return NULL;
     }
 
@@ -441,6 +442,7 @@ void* guac_ipmi_client_thread(void* data) {
                 "Unable to retrieve IPMI SOL file descriptor.");
         ipmiconsole_ctx_destroy(ctx);
         ipmiconsole_engine_teardown(0);
+        guac_ipmi_status_set_sol(client, GUAC_IPMI_SOL_DISCONNECTED);
         return NULL;
     }
 
@@ -452,7 +454,7 @@ void* guac_ipmi_client_thread(void* data) {
     if (!stopping) {
         ipmi_client->console_ctx = ctx;
         ipmi_client->console_fd = console_fd;
-        ipmi_client->sol_connected = true;
+        ipmi_client->sol_state = GUAC_IPMI_SOL_CONNECTED;
     }
     pthread_mutex_unlock(&ipmi_client->state_lock);
 
@@ -464,7 +466,7 @@ void* guac_ipmi_client_thread(void* data) {
     }
 
     guac_client_log(client, GUAC_LOG_INFO, "IPMI SOL session established.");
-    guac_ipmi_control_broadcast_state(client);
+    guac_ipmi_status_set_sol(client, GUAC_IPMI_SOL_CONNECTED);
 
     /* Allow the terminal to begin rendering immediately, before any
      * (potentially slow) pre-connect chassis actions are applied. SOL output
@@ -511,10 +513,7 @@ void* guac_ipmi_client_thread(void* data) {
 
     }
 
-    pthread_mutex_lock(&ipmi_client->state_lock);
-    ipmi_client->sol_connected = false;
-    pthread_mutex_unlock(&ipmi_client->state_lock);
-    guac_ipmi_control_broadcast_state(client);
+    guac_ipmi_status_set_sol(client, GUAC_IPMI_SOL_DISCONNECTED);
 
     /* If the SOL session ended on its own (for example, because another
      * console took over the SOL payload, or the BMC stopped responding),

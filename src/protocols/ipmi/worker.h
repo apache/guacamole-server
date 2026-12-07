@@ -42,9 +42,9 @@
 
 /**
  * The size of guac_ipmi_job.request_id, including the null terminator. This
- * matches the longest command identifier accepted on the control channel.
+ * matches the longest request id accepted on the control pipe (16).
  */
-#define GUAC_IPMI_JOB_REQUEST_ID_LENGTH 128
+#define GUAC_IPMI_JOB_REQUEST_ID_LENGTH 17
 
 /**
  * The kinds of chassis operation performed by the worker.
@@ -57,12 +57,13 @@ typedef enum guac_ipmi_job_type {
     GUAC_IPMI_JOB_NONE,
 
     /**
-     * A chassis power action (guac_ipmi_job.action).
+     * A chassis power action (guac_ipmi_job.action), followed by a read of
+     * the chassis power state, which is broadcast to every user.
      */
     GUAC_IPMI_JOB_POWER,
 
     /**
-     * A read of the chassis power state.
+     * A read of the chassis power state, which is broadcast to every user.
      */
     GUAC_IPMI_JOB_STATUS,
 
@@ -73,7 +74,8 @@ typedef enum guac_ipmi_job_type {
     GUAC_IPMI_JOB_IDENTIFY,
 
     /**
-     * A read of the System Event Log.
+     * A read of the System Event Log (guac_ipmi_job.sel_max_entries), sent
+     * to the requester as a file.
      */
     GUAC_IPMI_JOB_SEL,
 
@@ -101,6 +103,12 @@ typedef struct guac_ipmi_job {
      * The kind of operation requested.
      */
     guac_ipmi_job_type type;
+
+    /**
+     * The maximum number of System Event Log entries to send, keeping the
+     * most recent (GUAC_IPMI_JOB_SEL).
+     */
+    int sel_max_entries;
 
     /**
      * The power action to perform (GUAC_IPMI_JOB_POWER and

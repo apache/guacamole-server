@@ -20,7 +20,42 @@
 #ifndef GUAC_IPMI_USER_H
 #define GUAC_IPMI_USER_H
 
+#include "settings.h"
+
+#include <guacamole/stream.h>
 #include <guacamole/user.h>
+
+#include <pthread.h>
+
+/**
+ * IPMI-specific data of a single user, stored in user->data.
+ */
+typedef struct guac_ipmi_user {
+
+    /**
+     * The connection settings parsed from this user's arguments. The owner's
+     * settings are shared with (and freed along with) the client.
+     */
+    guac_ipmi_settings* settings;
+
+    /**
+     * The outbound "ipmi-status" pipe stream opened for this user, or NULL if
+     * none could be allocated.
+     */
+    guac_stream* status_stream;
+
+    /**
+     * The stream of the System Event Log download in progress for this user,
+     * or NULL if none.
+     */
+    guac_stream* sel_download;
+
+    /**
+     * Lock guarding sel_download and the state of the download it refers to.
+     */
+    pthread_mutex_t lock;
+
+} guac_ipmi_user;
 
 /**
  * Handler for joining users.

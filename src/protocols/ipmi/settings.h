@@ -80,6 +80,17 @@
 #define GUAC_IPMI_DEFAULT_CHASSIS_RETRANSMISSION_TIMEOUT 1000
 
 /**
+ * The default maximum number of System Event Log entries sent by "read-sel".
+ */
+#define GUAC_IPMI_DEFAULT_SEL_MAX_ENTRIES 2000
+
+/**
+ * The highest accepted value of "sel-max-entries", the number of record IDs
+ * IPMI can address.
+ */
+#define GUAC_IPMI_MAX_SEL_MAX_ENTRIES 65535
+
+/**
  * The filename to use for the typescript, if not specified.
  */
 #define GUAC_IPMI_DEFAULT_TYPESCRIPT_NAME "typescript"
@@ -285,6 +296,13 @@ typedef struct guac_ipmi_settings {
      * chassis_timeout.
      */
     int chassis_retransmission_timeout;
+
+    /**
+     * The maximum number of System Event Log entries sent by "read-sel",
+     * keeping the most recent. Always between 1 and
+     * GUAC_IPMI_MAX_SEL_MAX_ENTRIES.
+     */
+    int sel_max_entries;
 
     /**
      * The username to authenticate with, if any. NULL if unspecified (the BMC

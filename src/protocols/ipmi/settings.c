@@ -74,6 +74,7 @@ const char* GUAC_IPMI_CLIENT_ARGS[] = {
     "keepalive-interval",
     "chassis-timeout",
     "chassis-retransmission-timeout",
+    "sel-max-entries",
     NULL
 };
 
@@ -295,6 +296,12 @@ enum IPMI_ARGS_IDX {
      * Optional; defaults to GUAC_IPMI_DEFAULT_CHASSIS_RETRANSMISSION_TIMEOUT.
      */
     IDX_CHASSIS_RETRANSMISSION_TIMEOUT,
+
+    /**
+     * The maximum number of System Event Log entries sent by "read-sel"
+     * (1-65535). Optional; defaults to GUAC_IPMI_DEFAULT_SEL_MAX_ENTRIES.
+     */
+    IDX_SEL_MAX_ENTRIES,
 
     IPMI_ARGS_COUNT
 };
@@ -721,6 +728,20 @@ guac_ipmi_settings* guac_ipmi_parse_args(guac_user* user,
         settings->chassis_timeout = GUAC_IPMI_DEFAULT_CHASSIS_TIMEOUT;
         settings->chassis_retransmission_timeout =
             GUAC_IPMI_DEFAULT_CHASSIS_RETRANSMISSION_TIMEOUT;
+    }
+
+    /* Read the System Event Log entry limit */
+    settings->sel_max_entries =
+        guac_user_parse_args_int(user, GUAC_IPMI_CLIENT_ARGS, argv,
+                IDX_SEL_MAX_ENTRIES, GUAC_IPMI_DEFAULT_SEL_MAX_ENTRIES);
+
+    if (settings->sel_max_entries < 1
+            || settings->sel_max_entries > GUAC_IPMI_MAX_SEL_MAX_ENTRIES) {
+        guac_user_log(user, GUAC_LOG_WARNING, "SEL entry limit %i is outside "
+                "the range 1-%i; using the default of %i.",
+                settings->sel_max_entries, GUAC_IPMI_MAX_SEL_MAX_ENTRIES,
+                GUAC_IPMI_DEFAULT_SEL_MAX_ENTRIES);
+        settings->sel_max_entries = GUAC_IPMI_DEFAULT_SEL_MAX_ENTRIES;
     }
 
     /* Read credentials */

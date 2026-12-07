@@ -35,8 +35,8 @@ TESTS = $(check_PROGRAMS)
 
 test_ipmi_SOURCES =                \
     control/feed.c                 \
-    control/json_escape.c          \
-    control/json_get.c             \
+    control/format_status.c        \
+    control/parse_request.c        \
     settings/encryption_policy.c   \
     settings/parse_enums.c         \
     worker/slot.c

@@ -21,6 +21,8 @@
 #include "settings.h"
 
 #include <guacamole/client.h>
+#include <guacamole/mem.h>
+#include <guacamole/string.h>
 
 #include <freeipmi/freeipmi.h>
 
@@ -31,27 +33,37 @@
 #include <string.h>
 
 /**
- * The maximum number of System Event Log entries retained by the viewer (the
- * most recent entries).
- */
-#define GUAC_IPMI_SEL_MAX_ENTRIES 20
-
-/**
  * The maximum length, in bytes, of a single formatted SEL entry line.
  */
 #define GUAC_IPMI_SEL_LINE_LENGTH 160
 
 /**
+ * The initial number of SEL entry lines for which room is allocated. The
+ * room doubles as needed, up to the maximum number of entries retained.
+ */
+#define GUAC_IPMI_SEL_INITIAL_CAPACITY 64
+
+/**
  * State accumulated while parsing the System Event Log. Formatted entries are
- * stored in a ring buffer such that, after parsing, the buffer holds the most
- * recent GUAC_IPMI_SEL_MAX_ENTRIES entries.
+ * stored in a ring of lines such that, after parsing, it holds the most recent
+ * max_entries entries.
  */
 typedef struct guac_ipmi_sel_state {
 
     /**
-     * Ring buffer of formatted SEL entry lines.
+     * Ring of formatted SEL entry lines, each allocated separately.
      */
-    char lines[GUAC_IPMI_SEL_MAX_ENTRIES][GUAC_IPMI_SEL_LINE_LENGTH];
+    char** lines;
+
+    /**
+     * The number of lines for which room is allocated in the ring.
+     */
+    int capacity;
+
+    /**
+     * The maximum number of entries retained.
+     */
+    int max_entries;
 
     /**
      * The total number of SEL records parsed so far.
@@ -494,7 +506,7 @@ int guac_ipmi_chassis_identify(const guac_ipmi_chassis_config* config,
 
 /**
  * libfreeipmi SEL parse callback. Formats the current SEL record into the ring
- * buffer maintained by the given guac_ipmi_sel_state.
+ * of lines maintained by the given guac_ipmi_sel_state.
  *
  * @param sel_ctx
  *     The SEL parse context, positioned at the record to format.
@@ -516,15 +528,31 @@ static int guac_ipmi_sel_callback(ipmi_sel_ctx_t sel_ctx, void* data) {
         state->was_cancelled = true;
         return -1;
     }
-    char* slot = state->lines[state->total % GUAC_IPMI_SEL_MAX_ENTRIES];
 
     /* Format "<id>  <date> <time>  <sensor>  <event>" using the current record.
      * A NULL record with zero length refers to the record the callback is
      * positioned on. */
+    char line[GUAC_IPMI_SEL_LINE_LENGTH];
     if (ipmi_sel_parse_read_record_string(sel_ctx, "%i  %d %t  %s  %e",
-                NULL, 0, slot, GUAC_IPMI_SEL_LINE_LENGTH,
+                NULL, 0, line, sizeof(line),
                 IPMI_SEL_STRING_FLAGS_DEFAULT) < 0)
-        slot[0] = '\0';
+        snprintf(line, sizeof(line), "(unreadable record)");
+
+    /* Grow the ring until it can hold every retained entry */
+    int index = state->total % state->max_entries;
+    if (index >= state->capacity) {
+        int capacity = state->capacity * 2;
+        if (capacity > state->max_entries)
+            capacity = state->max_entries;
+        state->lines = guac_mem_realloc_or_die(state->lines,
+                sizeof(char*), capacity);
+        memset(state->lines + state->capacity, 0,
+                sizeof(char*) * (capacity - state->capacity));
+        state->capacity = capacity;
+    }
+
+    guac_mem_free(state->lines[index]);
+    state->lines[index] = guac_strdup(line);
 
     state->total++;
     return 0;
@@ -532,8 +560,15 @@ static int guac_ipmi_sel_callback(ipmi_sel_ctx_t sel_ctx, void* data) {
 }
 
 int guac_ipmi_chassis_sel(const guac_ipmi_chassis_config* config,
-        char* buffer, int size, guac_ipmi_chassis_cancel_check* cancelled,
-        void* cancel_data) {
+        int max_entries, char** text, int* length, int* entries,
+        guac_ipmi_chassis_cancel_check* cancelled, void* cancel_data) {
+
+    *text = NULL;
+    *length = 0;
+    *entries = 0;
+
+    if (max_entries < 1)
+        max_entries = 1;
 
     ipmi_ctx_t ctx = guac_ipmi_chassis_connect(config);
     if (ctx == NULL)
@@ -541,43 +576,48 @@ int guac_ipmi_chassis_sel(const guac_ipmi_chassis_config* config,
 
     int result = 1;
 
+    guac_ipmi_sel_state state = {
+        .capacity = max_entries < GUAC_IPMI_SEL_INITIAL_CAPACITY
+                ? max_entries : GUAC_IPMI_SEL_INITIAL_CAPACITY,
+        .max_entries = max_entries,
+        .total = 0,
+        .cancelled = cancelled,
+        .cancel_data = cancel_data,
+        .was_cancelled = false
+    };
+    state.lines = guac_mem_zalloc(sizeof(char*), state.capacity);
+
     /* A NULL SDR context yields slightly less descriptive sensor names but
      * avoids the cost and complexity of caching the SDR repository. */
     ipmi_sel_ctx_t sel_ctx = ipmi_sel_ctx_create(ctx, NULL);
     if (sel_ctx != NULL) {
 
-        guac_ipmi_sel_state state;
-        state.total = 0;
-        state.cancelled = cancelled;
-        state.cancel_data = cancel_data;
-        state.was_cancelled = false;
-
         if (ipmi_sel_parse(sel_ctx, IPMI_SEL_RECORD_ID_FIRST,
                     IPMI_SEL_RECORD_ID_LAST, guac_ipmi_sel_callback,
                     &state) >= 0) {
 
-            int offset = 0;
+            /* Join the most recent entries, oldest first, one per line */
+            int shown = state.total < max_entries ? state.total : max_entries;
+            int start = state.total - shown;
 
-            if (state.total == 0)
-                snprintf(buffer, size, "System Event Log is empty.\r\n");
+            size_t size = 1;
+            for (int i = start; i < state.total; i++)
+                size += strlen(state.lines[i % max_entries]) + 1;
 
-            else {
-
-                /* Emit only the most recent entries retained in the ring */
-                int shown = state.total < GUAC_IPMI_SEL_MAX_ENTRIES
-                        ? state.total : GUAC_IPMI_SEL_MAX_ENTRIES;
-                int start = state.total - shown;
-
-                offset += snprintf(buffer + offset, size - offset,
-                        "Last %i of %i System Event Log entries:\r\n",
-                        shown, state.total);
-
-                for (int i = start; i < state.total && offset < size - 1; i++)
-                    offset += snprintf(buffer + offset, size - offset, "%s\r\n",
-                            state.lines[i % GUAC_IPMI_SEL_MAX_ENTRIES]);
-
+            char* buffer = guac_mem_alloc(size);
+            size_t offset = 0;
+            for (int i = start; i < state.total; i++) {
+                const char* line = state.lines[i % max_entries];
+                size_t line_length = strlen(line);
+                memcpy(buffer + offset, line, line_length);
+                offset += line_length;
+                buffer[offset++] = '\n';
             }
+            buffer[offset] = '\0';
 
+            *text = buffer;
+            *length = (int) offset;
+            *entries = shown;
             result = 0;
         }
 
@@ -595,6 +635,10 @@ int guac_ipmi_chassis_sel(const guac_ipmi_chassis_config* config,
     else
         guac_ipmi_chassis_log(config, GUAC_LOG_ERROR,
                 "Unable to create System Event Log context.");
+
+    for (int i = 0; i < state.capacity; i++)
+        guac_mem_free(state.lines[i]);
+    guac_mem_free(state.lines);
 
     guac_ipmi_chassis_disconnect(ctx);
     return result;

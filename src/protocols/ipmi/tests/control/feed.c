@@ -87,7 +87,8 @@ static void test_feed_free(test_feed_lines* recorded) {
  */
 static void test_feed_str(guac_ipmi_control_stream* cs, const char* str,
         test_feed_lines* recorded) {
-    guac_ipmi_control_feed(cs, str, strlen(str), test_feed_record, recorded);
+    guac_ipmi_control_feed_line(cs, str, strlen(str), test_feed_record,
+            recorded);
 }
 
 /**
@@ -111,11 +112,11 @@ void test_feed__multiple_lines(void) {
 void test_feed__split_across_blobs(void) {
     guac_ipmi_control_stream cs = { 0 };
     test_feed_lines recorded = { 0 };
-    test_feed_str(&cs, "{\"command\":", &recorded);
+    test_feed_str(&cs, "c1 refresh-", &recorded);
     CU_ASSERT_EQUAL(recorded.count, 0);
-    test_feed_str(&cs, "\"status\"}\npartial", &recorded);
+    test_feed_str(&cs, "status\npartial", &recorded);
     CU_ASSERT_EQUAL_FATAL(recorded.count, 1);
-    CU_ASSERT_STRING_EQUAL(recorded.lines[0], "{\"command\":\"status\"}");
+    CU_ASSERT_STRING_EQUAL(recorded.lines[0], "c1 refresh-status");
     test_feed_free(&recorded);
 }
 
@@ -150,10 +151,10 @@ void test_feed__oversized_line_discarded(void) {
     memset(filler, 'x', sizeof(filler) - 1);
     filler[sizeof(filler) - 1] = '\0';
     test_feed_str(&cs, filler, &recorded);
-    test_feed_str(&cs, "{\"command\":\"power-off\"}\n", &recorded);
+    test_feed_str(&cs, "c1 power-off\n", &recorded);
     CU_ASSERT_EQUAL(recorded.count, 0);
-    test_feed_str(&cs, "{\"command\":\"status\"}\n", &recorded);
+    test_feed_str(&cs, "c2 refresh-status\n", &recorded);
     CU_ASSERT_EQUAL_FATAL(recorded.count, 1);
-    CU_ASSERT_STRING_EQUAL(recorded.lines[0], "{\"command\":\"status\"}");
+    CU_ASSERT_STRING_EQUAL(recorded.lines[0], "c2 refresh-status");
     test_feed_free(&recorded);
 }

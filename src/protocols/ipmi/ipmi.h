@@ -20,6 +20,8 @@
 #ifndef GUAC_IPMI_H
 #define GUAC_IPMI_H
 
+#include "chassis.h"
+#include "control.h"
 #include "settings.h"
 #include "terminal/terminal.h"
 #include "worker.h"
@@ -53,11 +55,18 @@ typedef struct guac_ipmi_client {
     ipmiconsole_ctx_t console_ctx;
 
     /**
-     * Whether the SOL session is currently considered established. This is
-     * intentionally separate from console_ctx, which remains non-NULL until
-     * teardown so the libipmiconsole context can be destroyed.
+     * The state of the SOL session, as announced on the status pipe. Only
+     * GUAC_IPMI_SOL_CONNECTED means console_ctx may be used; console_ctx
+     * itself remains non-NULL until teardown so that it can be destroyed.
+     * Guarded by state_lock.
      */
-    bool sol_connected;
+    guac_ipmi_sol_state sol_state;
+
+    /**
+     * The last chassis power state read from the BMC, as announced on the
+     * status pipe. Guarded by state_lock.
+     */
+    guac_ipmi_power_state power_state;
 
     /**
      * Whether the free handler has begun tearing down the connection. Once
@@ -67,9 +76,9 @@ typedef struct guac_ipmi_client {
     bool stopping;
 
     /**
-     * Mutex guarding stopping, and the SOL connection state (console_ctx,
-     * console_fd and sol_connected), which the client thread publishes
-     * together once the SOL session is established.
+     * Mutex guarding stopping, power_state, and the SOL connection state
+     * (console_ctx, console_fd and sol_state), which the client thread
+     * publishes together once the SOL session is established.
      */
     pthread_mutex_t state_lock;
 
