@@ -33,10 +33,11 @@ ACLOCAL_AMFLAGS = -I m4
 check_PROGRAMS = test_ipmi
 TESTS = $(check_PROGRAMS)
 
-test_ipmi_SOURCES =        \
-    control/feed.c         \
-    control/json_escape.c  \
-    control/json_get.c
+test_ipmi_SOURCES =                \
+    control/feed.c                 \
+    control/json_escape.c          \
+    control/json_get.c             \
+    settings/encryption_policy.c
 
 test_ipmi_CFLAGS =                \
     -Werror -Wall -pedantic       \

@@ -197,6 +197,18 @@ static ipmi_ctx_t guac_ipmi_chassis_connect(guac_client* client) {
         return NULL;
     }
 
+    /* The encryption policy is enforced when the connection arguments are
+     * parsed; refuse here as well so that no chassis session can ever be
+     * opened in violation of it */
+    if (settings->encryption_policy == GUAC_IPMI_ENCRYPTION_REQUIRED
+            && !guac_ipmi_cipher_provides_confidentiality(
+                settings->cipher_suite)) {
+        guac_client_log(client, GUAC_LOG_ERROR, "Cipher suite %i does not "
+                "provide confidentiality, but the encryption policy requires "
+                "it; refusing chassis command.", settings->cipher_suite);
+        return NULL;
+    }
+
     /* ipmi_ctx_create() fails only if memory for the context cannot be
      * allocated, in which case errno describes the failure (no context exists
      * from which ipmi_ctx_errormsg() could report anything further) */

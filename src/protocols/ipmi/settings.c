@@ -893,6 +893,28 @@ guac_ipmi_settings* guac_ipmi_parse_args(guac_user* user,
     settings->encryption_policy = encryption;
     guac_mem_free(encryption_str);
 
+    /* Enforce the encryption policy here, so that a connection whose cipher
+     * suite cannot satisfy it is refused before any BMC session exists */
+    if (!guac_ipmi_cipher_provides_confidentiality(settings->cipher_suite)) {
+
+        if (encryption == GUAC_IPMI_ENCRYPTION_REQUIRED) {
+            guac_user_log(user, GUAC_LOG_ERROR, "Cipher suite %i does not "
+                    "provide confidentiality (payload encryption), but the "
+                    "encryption policy requires it. Refusing to connect. "
+                    "Select an encrypting cipher suite (e.g. 3 or 17) or "
+                    "relax the encryption policy.", settings->cipher_suite);
+            guac_ipmi_settings_free(settings);
+            return NULL;
+        }
+
+        if (encryption == GUAC_IPMI_ENCRYPTION_PREFERRED)
+            guac_user_log(user, GUAC_LOG_WARNING, "Cipher suite %i does not "
+                    "provide confidentiality; the SOL session and credentials "
+                    "will NOT be encrypted on the wire.",
+                    settings->cipher_suite);
+
+    }
+
     /* Read vendor workaround flags, resolving into separate SOL and chassis
      * masks */
     char* workaround_value =

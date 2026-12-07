@@ -379,28 +379,6 @@ void* guac_ipmi_client_thread(void* data) {
                 settings->typescript_write_existing);
     }
 
-    /* Enforce the configured encryption policy before establishing any session
-     * with the BMC */
-    if (!guac_ipmi_cipher_provides_confidentiality(settings->cipher_suite)) {
-
-        if (settings->encryption_policy == GUAC_IPMI_ENCRYPTION_REQUIRED) {
-            guac_client_abort(client, GUAC_PROTOCOL_STATUS_CLIENT_UNAUTHORIZED,
-                    "Cipher suite %i does not provide confidentiality "
-                    "(payload encryption), but the encryption policy requires "
-                    "it. Refusing to connect. Select an encrypting cipher "
-                    "suite (e.g. 3 or 17) or relax the encryption policy.",
-                    settings->cipher_suite);
-            return NULL;
-        }
-
-        if (settings->encryption_policy == GUAC_IPMI_ENCRYPTION_PREFERRED)
-            guac_client_log(client, GUAC_LOG_WARNING, "Cipher suite %i does "
-                    "not provide confidentiality; the SOL session and "
-                    "credentials will NOT be encrypted on the wire.",
-                    settings->cipher_suite);
-
-    }
-
     /* Initialize the libipmiconsole engine. guacd forks a dedicated process per
      * connection, so this engine is private to this connection despite being
      * process-global to libipmiconsole. */
