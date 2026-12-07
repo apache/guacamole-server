@@ -72,6 +72,7 @@ int guac_rdp_download_ack_handler(guac_user* user, guac_stream* stream,
         /* If EOF, send end */
         else if (bytes_read == 0) {
             guac_protocol_send_end(user->socket, stream);
+            guac_rdp_fs_close(fs, download_status->file_id);
             guac_user_free_stream(user, stream);
             guac_mem_free(download_status);
         }
@@ -81,6 +82,7 @@ int guac_rdp_download_ack_handler(guac_user* user, guac_stream* stream,
             guac_user_log(user, GUAC_LOG_ERROR,
                     "Error reading file for download");
             guac_protocol_send_end(user->socket, stream);
+            guac_rdp_fs_close(fs, download_status->file_id);
             guac_user_free_stream(user, stream);
             guac_mem_free(download_status);
         }
@@ -89,9 +91,15 @@ int guac_rdp_download_ack_handler(guac_user* user, guac_stream* stream,
 
     }
 
-    /* Otherwise, return stream to user */
-    else
+    /*
+     * Otherwise, the user rejected or aborted the download. Release the file
+     * and the download status, and return the stream to the user.
+     */
+    else {
+        guac_rdp_fs_close(fs, download_status->file_id);
         guac_user_free_stream(user, stream);
+        guac_mem_free(download_status);
+    }
 
     return 0;
 
@@ -169,9 +177,11 @@ int guac_rdp_download_get_handler(guac_user* user, guac_object* object,
 
     }
 
-    else
+    else {
         guac_client_log(client, GUAC_LOG_INFO, "Unable to download file "
                 "\"%s\", file downloads have been disabled.", name);
+        guac_rdp_fs_close(fs, file_id);
+    }
 
     guac_socket_flush(user->socket);
     return 0;
