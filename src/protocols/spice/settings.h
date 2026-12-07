@@ -135,10 +135,11 @@ typedef struct guac_spice_settings {
     bool tls;
 
     /**
-     * The path to a PEM-encoded certificate authority file used to verify the
-     * SPICE server's TLS certificate, or NULL if no CA file was provided.
+     * The PEM-encoded certificate authority certificate(s) used to verify the
+     * SPICE server's TLS certificate, or NULL if no CA certificate was
+     * provided.
      */
-    char* ca_file;
+    char* ca_cert;
 
     /**
      * The expected subject of the SPICE server's TLS certificate, or NULL if
@@ -531,8 +532,8 @@ void guac_spice_settings_free(guac_spice_settings* settings);
 /**
  * Configures the given SPICE session according to the connection settings
  * stored within the given client, setting connection parameters (host, ports,
- * password) and any TLS-related parameters (CA file, certificate subject,
- * peer verification policy).
+ * password) and any TLS-related parameters (CA certificate, certificate
+ * subject, peer verification policy).
  *
  * @param client
  *     The guac_client associated with the SPICE connection.
