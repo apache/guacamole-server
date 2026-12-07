@@ -69,6 +69,25 @@ typedef struct guac_ipmi_client {
     guac_ipmi_power_state power_state;
 
     /**
+     * The current boot device override, as set through the "boot-device"
+     * argument. It is applied by the connect-time chassis job and again
+     * whenever it changes. Guarded by state_lock.
+     */
+    guac_ipmi_boot_device boot_device;
+
+    /**
+     * Whether boot device overrides persist across boots, as set through the
+     * "boot-device-persistent" argument. Guarded by state_lock.
+     */
+    bool boot_persistent;
+
+    /**
+     * The current identify interval, in seconds, as set through the
+     * "identify-interval" argument. Guarded by state_lock.
+     */
+    int identify_interval;
+
+    /**
      * Whether the free handler has begun tearing down the connection. Once
      * set, the client thread stops waiting for the SOL session and does not
      * publish console_ctx or console_fd. Guarded by state_lock.
@@ -76,7 +95,9 @@ typedef struct guac_ipmi_client {
     bool stopping;
 
     /**
-     * Mutex guarding stopping, power_state, and the SOL connection state
+     * Mutex guarding stopping, power_state, the values set through argv
+     * (boot_device, boot_persistent and identify_interval), and the SOL
+     * connection state
      * (console_ctx, console_fd and sol_state), which the client thread
      * publishes together once the SOL session is established.
      */

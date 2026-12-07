@@ -510,9 +510,14 @@ void guac_ipmi_status_open(guac_user* user) {
 
     guac_ipmi_status_send_state(user);
 
+    guac_ipmi_client* ipmi_client = (guac_ipmi_client*) user->client->data;
+    pthread_mutex_lock(&ipmi_client->state_lock);
+    int identify_interval = ipmi_client->identify_interval;
+    pthread_mutex_unlock(&ipmi_client->state_lock);
+
     guac_ipmi_status_send_line(user, line,
             guac_ipmi_status_format_identify(line, sizeof(line),
-                GUAC_IPMI_CONTROL_IDENTIFY_INTERVAL));
+                identify_interval));
 
 }
 
@@ -564,6 +569,29 @@ void guac_ipmi_status_set_sol(guac_client* client, guac_ipmi_sol_state sol) {
 
     char line[GUAC_IPMI_STATUS_LINE_LENGTH];
     guac_ipmi_status_format_sol(line, sizeof(line), sol);
+    guac_ipmi_status_broadcast(client, line);
+
+}
+
+void guac_ipmi_status_set_identify(guac_client* client, int seconds) {
+
+    guac_ipmi_client* ipmi_client = (guac_ipmi_client*) client->data;
+
+    pthread_mutex_lock(&ipmi_client->state_lock);
+    ipmi_client->identify_interval = seconds;
+    pthread_mutex_unlock(&ipmi_client->state_lock);
+
+    char line[GUAC_IPMI_STATUS_LINE_LENGTH];
+    guac_ipmi_status_format_identify(line, sizeof(line), seconds);
+    guac_ipmi_status_broadcast(client, line);
+
+}
+
+void guac_ipmi_status_broadcast_result(guac_client* client,
+        guac_ipmi_result_status status, const char* text) {
+
+    char line[GUAC_IPMI_STATUS_LINE_LENGTH];
+    guac_ipmi_status_format_result(line, sizeof(line), NULL, status, text);
     guac_ipmi_status_broadcast(client, line);
 
 }
@@ -868,7 +896,9 @@ static void guac_ipmi_control_dispatch(guac_user* user, const char* line) {
 
         case GUAC_IPMI_ACTION_IDENTIFY:
             job.type = GUAC_IPMI_JOB_IDENTIFY;
-            job.identify_interval = GUAC_IPMI_CONTROL_IDENTIFY_INTERVAL;
+            pthread_mutex_lock(&ipmi_client->state_lock);
+            job.identify_interval = ipmi_client->identify_interval;
+            pthread_mutex_unlock(&ipmi_client->state_lock);
             break;
 
         default:

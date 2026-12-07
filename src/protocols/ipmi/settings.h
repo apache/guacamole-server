@@ -91,6 +91,18 @@
 #define GUAC_IPMI_MAX_SEL_MAX_ENTRIES 65535
 
 /**
+ * The default interval, in seconds, the chassis identify LED is turned on
+ * for by the "identify" action.
+ */
+#define GUAC_IPMI_DEFAULT_IDENTIFY_INTERVAL 15
+
+/**
+ * The highest accepted identify interval, in seconds. The IPMI Chassis
+ * Identify command carries the interval in a single byte.
+ */
+#define GUAC_IPMI_MAX_IDENTIFY_INTERVAL 255
+
+/**
  * The filename to use for the typescript, if not specified.
  */
 #define GUAC_IPMI_DEFAULT_TYPESCRIPT_NAME "typescript"
@@ -303,6 +315,13 @@ typedef struct guac_ipmi_settings {
      * GUAC_IPMI_MAX_SEL_MAX_ENTRIES.
      */
     int sel_max_entries;
+
+    /**
+     * The interval, in seconds, the chassis identify LED is turned on for by
+     * the "identify" action, where zero turns it off. Always between 0 and
+     * GUAC_IPMI_MAX_IDENTIFY_INTERVAL.
+     */
+    int identify_interval;
 
     /**
      * The username to authenticate with, if any. NULL if unspecified (the BMC

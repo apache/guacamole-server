@@ -88,6 +88,9 @@ int guac_client_init(guac_client* client) {
     ipmi_client->console_fd = -1;
     ipmi_client->sol_state = GUAC_IPMI_SOL_CONNECTING;
     ipmi_client->power_state = GUAC_IPMI_POWER_STATE_UNKNOWN;
+    ipmi_client->boot_device = GUAC_IPMI_BOOT_NONE;
+    ipmi_client->boot_persistent = false;
+    ipmi_client->identify_interval = GUAC_IPMI_DEFAULT_IDENTIFY_INTERVAL;
     ipmi_client->stopping = false;
     pthread_mutex_init(&ipmi_client->state_lock, NULL);
 
@@ -125,6 +128,9 @@ int guac_client_init(guac_client* client) {
     guac_argv_register(GUAC_IPMI_ARGV_COLOR_SCHEME, guac_ipmi_argv_callback, NULL, GUAC_ARGV_OPTION_ECHO);
     guac_argv_register(GUAC_IPMI_ARGV_FONT_NAME, guac_ipmi_argv_callback, NULL, GUAC_ARGV_OPTION_ECHO);
     guac_argv_register(GUAC_IPMI_ARGV_FONT_SIZE, guac_ipmi_argv_callback, NULL, GUAC_ARGV_OPTION_ECHO);
+    guac_argv_register(GUAC_IPMI_ARGV_BOOT_DEVICE, guac_ipmi_argv_callback, NULL, GUAC_ARGV_OPTION_ECHO);
+    guac_argv_register(GUAC_IPMI_ARGV_BOOT_DEVICE_PERSISTENT, guac_ipmi_argv_callback, NULL, GUAC_ARGV_OPTION_ECHO);
+    guac_argv_register(GUAC_IPMI_ARGV_IDENTIFY_INTERVAL, guac_ipmi_argv_callback, NULL, GUAC_ARGV_OPTION_ECHO);
 
     /* Set locale and warn if not UTF-8 */
     setlocale(LC_CTYPE, "");

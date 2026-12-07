@@ -84,11 +84,6 @@
 #define GUAC_IPMI_STATUS_LINE_LENGTH 256
 
 /**
- * The interval, in seconds, the chassis identify LED is activated for.
- */
-#define GUAC_IPMI_CONTROL_IDENTIFY_INTERVAL 15
-
-/**
  * An action which may be requested over the GUAC_IPMI_CONTROL_PIPE_NAME pipe.
  */
 typedef enum guac_ipmi_action {
@@ -494,6 +489,34 @@ void guac_ipmi_status_set_power(guac_client* client,
  *     The new SOL state.
  */
 void guac_ipmi_status_set_sol(guac_client* client, guac_ipmi_sol_state sol);
+
+/**
+ * Records the identify interval and announces it to every user and pending
+ * user.
+ *
+ * @param client
+ *     The client whose identify interval changed.
+ *
+ * @param seconds
+ *     The new identify interval, in seconds.
+ */
+void guac_ipmi_status_set_identify(guac_client* client, int seconds);
+
+/**
+ * Sends a "result" line which answers no request (id "-") to every user and
+ * pending user.
+ *
+ * @param client
+ *     The client whose users should receive the result.
+ *
+ * @param status
+ *     The status of the result.
+ *
+ * @param text
+ *     A human-readable description of the result.
+ */
+void guac_ipmi_status_broadcast_result(guac_client* client,
+        guac_ipmi_result_status status, const char* text);
 
 /**
  * Sends a "result" line to the given user.

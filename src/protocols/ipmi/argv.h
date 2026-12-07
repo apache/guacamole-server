@@ -42,6 +42,24 @@
 #define GUAC_IPMI_ARGV_FONT_SIZE "font-size"
 
 /**
+ * The name of the parameter which specifies the boot device override. Setting
+ * it applies the override; an empty value (or "none") means no override.
+ */
+#define GUAC_IPMI_ARGV_BOOT_DEVICE "boot-device"
+
+/**
+ * The name of the parameter which specifies whether boot device overrides
+ * persist across boots ("true") or apply to the next boot only.
+ */
+#define GUAC_IPMI_ARGV_BOOT_DEVICE_PERSISTENT "boot-device-persistent"
+
+/**
+ * The name of the parameter which specifies the interval, in seconds, the
+ * chassis identify LED is turned on for.
+ */
+#define GUAC_IPMI_ARGV_IDENTIFY_INTERVAL "identify-interval"
+
+/**
  * Handles a received argument value from a Guacamole "argv" instruction,
  * updating the given connection parameter.
  */

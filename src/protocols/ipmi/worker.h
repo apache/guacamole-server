@@ -80,7 +80,8 @@ typedef enum guac_ipmi_job_type {
     GUAC_IPMI_JOB_SEL,
 
     /**
-     * A boot device override (guac_ipmi_job.boot and boot_persistent).
+     * A boot device override (guac_ipmi_job.boot and boot_persistent), set
+     * through argv. Its result is sent to every user.
      */
     GUAC_IPMI_JOB_BOOT,
 

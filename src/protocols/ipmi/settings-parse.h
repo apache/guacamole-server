@@ -22,9 +22,10 @@
 
 /*
  * Internal parsers used by guac_ipmi_parse_args(). They are declared here,
- * rather than in settings.h, only so that the unit tests can exercise them
- * directly. Nothing other than settings.c and the tests should include this
- * header.
+ * rather than in settings.h, so that the unit tests can exercise them
+ * directly. Besides settings.c and the tests, only argv.c includes this
+ * header, to parse boot devices received through argv the same way as the
+ * connection parameter.
  */
 
 #include "settings.h"

@@ -439,12 +439,6 @@ static void guac_ipmi_worker_send(guac_user* user,
             }
             break;
 
-        case GUAC_IPMI_JOB_BOOT:
-            guac_ipmi_status_send_result(user, job->request_id, status,
-                    ok ? "Boot device override applied."
-                       : "Unable to apply boot device override.");
-            break;
-
         default:
             break;
 
@@ -483,9 +477,10 @@ static void* guac_ipmi_worker_send_to_requester(guac_user* user,
 }
 
 /**
- * Delivers the result of a job: any power state read goes to every user and
- * pending user, and the "result" line (plus any download) to the user which
- * requested the job, if still present. Must be called with the worker's
+ * Delivers the result of a job: any power state read, and the result of a
+ * boot device override, go to every user and pending user, and any other
+ * "result" line (plus any download) to the user which requested the job, if
+ * still present. Must be called with the worker's
  * delivering flag set and its lock released, so that slow users never delay
  * submissions.
  *
@@ -512,6 +507,17 @@ static void guac_ipmi_worker_deliver(guac_ipmi_worker* worker,
 
     if (outcome->power_read)
         guac_ipmi_status_set_power(client, outcome->power);
+
+    /* A boot device override is set through argv, which has no request id,
+     * so its result goes to everyone */
+    if (job->type == GUAC_IPMI_JOB_BOOT) {
+        bool ok = (outcome->status == 0);
+        guac_ipmi_status_broadcast_result(client,
+                ok ? GUAC_IPMI_RESULT_OK : GUAC_IPMI_RESULT_ERROR,
+                ok ? "Boot device override applied."
+                   : "Unable to apply boot device override.");
+        return;
+    }
 
     if (job->requester_id[0] == '\0')
         return;

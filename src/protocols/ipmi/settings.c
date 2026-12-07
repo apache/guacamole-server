@@ -75,6 +75,7 @@ const char* GUAC_IPMI_CLIENT_ARGS[] = {
     "chassis-timeout",
     "chassis-retransmission-timeout",
     "sel-max-entries",
+    "identify-interval",
     NULL
 };
 
@@ -302,6 +303,13 @@ enum IPMI_ARGS_IDX {
      * (1-65535). Optional; defaults to GUAC_IPMI_DEFAULT_SEL_MAX_ENTRIES.
      */
     IDX_SEL_MAX_ENTRIES,
+
+    /**
+     * The interval, in seconds, the chassis identify LED is turned on for by
+     * the "identify" action (0-255, where 0 turns it off). Optional; defaults
+     * to GUAC_IPMI_DEFAULT_IDENTIFY_INTERVAL.
+     */
+    IDX_IDENTIFY_INTERVAL,
 
     IPMI_ARGS_COUNT
 };
@@ -742,6 +750,20 @@ guac_ipmi_settings* guac_ipmi_parse_args(guac_user* user,
                 settings->sel_max_entries, GUAC_IPMI_MAX_SEL_MAX_ENTRIES,
                 GUAC_IPMI_DEFAULT_SEL_MAX_ENTRIES);
         settings->sel_max_entries = GUAC_IPMI_DEFAULT_SEL_MAX_ENTRIES;
+    }
+
+    /* Read the identify interval */
+    settings->identify_interval =
+        guac_user_parse_args_int(user, GUAC_IPMI_CLIENT_ARGS, argv,
+                IDX_IDENTIFY_INTERVAL, GUAC_IPMI_DEFAULT_IDENTIFY_INTERVAL);
+
+    if (settings->identify_interval < 0
+            || settings->identify_interval > GUAC_IPMI_MAX_IDENTIFY_INTERVAL) {
+        guac_user_log(user, GUAC_LOG_WARNING, "Identify interval %i is "
+                "outside the range 0-%i; using the default of %i.",
+                settings->identify_interval, GUAC_IPMI_MAX_IDENTIFY_INTERVAL,
+                GUAC_IPMI_DEFAULT_IDENTIFY_INTERVAL);
+        settings->identify_interval = GUAC_IPMI_DEFAULT_IDENTIFY_INTERVAL;
     }
 
     /* Read credentials */

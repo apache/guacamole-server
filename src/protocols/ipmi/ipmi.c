@@ -481,11 +481,17 @@ void* guac_ipmi_client_thread(void* data) {
      * runs before any job requested by a user. */
     guac_ipmi_job connect_job = {
         .type = GUAC_IPMI_JOB_CONNECT_ACTIONS,
-        .action = settings->power_on_connect,
-        .boot = settings->boot_device,
-        .boot_persistent = settings->boot_persistent
+        .action = settings->power_on_connect
     };
+
+    /* The current boot device is read and the worker started under
+     * state_lock, so that a boot device set through argv in the meantime is
+     * either applied by this job or submitted to the started worker */
+    pthread_mutex_lock(&ipmi_client->state_lock);
+    connect_job.boot = ipmi_client->boot_device;
+    connect_job.boot_persistent = ipmi_client->boot_persistent;
     guac_ipmi_worker_start(ipmi_client->worker, settings, &connect_job);
+    pthread_mutex_unlock(&ipmi_client->state_lock);
 
     /* Start input thread */
     if (guac_thread_create(&input_thread, __guac_ipmi_input_thread,
