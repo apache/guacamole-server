@@ -37,12 +37,14 @@ test_ipmi_SOURCES =                \
     control/feed.c                 \
     control/json_escape.c          \
     control/json_get.c             \
-    settings/encryption_policy.c
+    settings/encryption_policy.c   \
+    settings/parse_enums.c
 
 test_ipmi_CFLAGS =                \
     -Werror -Wall -pedantic       \
     @LIBGUAC_CLIENT_IPMI_INCLUDE@ \
-    @LIBGUAC_INCLUDE@
+    @LIBGUAC_INCLUDE@             \
+    @IPMI_CFLAGS@
 
 test_ipmi_LDADD =               \
     @CUNIT_LIBS@                \

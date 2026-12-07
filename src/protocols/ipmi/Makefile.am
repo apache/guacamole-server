@@ -43,17 +43,18 @@ libguac_client_ipmi_la_SOURCES = \
     settings.c                   \
     user.c
 
-noinst_HEADERS = \
-    argv.h       \
-    chassis.h    \
-    client.h     \
-    clipboard.h  \
-    control.h    \
-    input.h      \
-    ipmi.h       \
-    menu.h       \
-    pipe.h       \
-    settings.h   \
+noinst_HEADERS =     \
+    argv.h           \
+    chassis.h        \
+    client.h         \
+    clipboard.h      \
+    control.h        \
+    input.h          \
+    ipmi.h           \
+    menu.h           \
+    pipe.h           \
+    settings.h       \
+    settings-parse.h \
     user.h
 
 libguac_client_ipmi_la_CFLAGS = \
