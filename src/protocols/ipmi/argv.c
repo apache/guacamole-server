@@ -25,8 +25,10 @@
 #include "user.h"
 #include "worker.h"
 
+#include <guacamole/mem.h>
 #include <guacamole/protocol.h>
 #include <guacamole/socket.h>
+#include <guacamole/string.h>
 #include <guacamole/user.h>
 
 #include <pthread.h>
@@ -278,6 +280,36 @@ int guac_ipmi_argv_callback(guac_user* user, const char* mimetype,
         if (size > 0)
             guac_terminal_apply_font(terminal, NULL, size,
                     ipmi_client->settings->resolution);
+    }
+
+    return 0;
+
+}
+
+int guac_ipmi_argv_credential_callback(guac_user* user,
+        const char* mimetype, const char* name, const char* value,
+        void* data) {
+
+    guac_ipmi_client* ipmi_client = (guac_ipmi_client*) user->client->data;
+    guac_ipmi_settings* settings = ipmi_client->settings;
+
+    /* Only the owner was asked */
+    if (!user->owner) {
+        guac_user_log(user, GUAC_LOG_WARNING, "Ignoring \"%s\" from a user "
+                "other than the connection owner.", name);
+        return 1;
+    }
+
+    if (strcmp(name, GUAC_IPMI_ARGV_USERNAME) == 0) {
+        guac_mem_free(settings->username);
+        settings->username = guac_strdup(value);
+    }
+
+    else if (strcmp(name, GUAC_IPMI_ARGV_PASSWORD) == 0) {
+        if (settings->password != NULL)
+            explicit_bzero(settings->password, strlen(settings->password));
+        guac_mem_free(settings->password);
+        settings->password = guac_strdup(value);
     }
 
     return 0;

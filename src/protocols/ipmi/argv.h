@@ -66,6 +66,23 @@
 guac_argv_callback guac_ipmi_argv_callback;
 
 /**
+ * The name of the argument through which a missing username is prompted for.
+ */
+#define GUAC_IPMI_ARGV_USERNAME "username"
+
+/**
+ * The name of the argument through which a missing password is prompted for.
+ */
+#define GUAC_IPMI_ARGV_PASSWORD "password"
+
+/**
+ * Handles a username or password received in answer to a "required"
+ * instruction, storing it in the owner's settings. Values from any user other
+ * than the owner are refused.
+ */
+guac_argv_callback guac_ipmi_argv_credential_callback;
+
+/**
  * Sends the current values of all non-sensitive parameters which may be set
  * while the connection is running to the given user. Note that the user
  * receiving these values will not necessarily be able to set new values

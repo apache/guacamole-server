@@ -36,6 +36,7 @@
 #include <poll.h>
 #include <pthread.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -376,6 +377,112 @@ static void* __guac_ipmi_set_owner_requester(guac_user* user, void* data) {
 
 }
 
+/**
+ * The longest time, in milliseconds, the client thread waits for the owner's
+ * protocol version to become known before deciding whether the owner can be
+ * prompted for credentials.
+ */
+#define GUAC_IPMI_OWNER_VERSION_TIMEOUT 2000
+
+/**
+ * The interval, in milliseconds, at which the owner's protocol version is
+ * checked while waiting for it to become known.
+ */
+#define GUAC_IPMI_OWNER_VERSION_INTERVAL 10
+
+/**
+ * Callback for guac_client_for_owner() which returns the protocol version of
+ * the owner.
+ *
+ * @param user
+ *     The owner of the connection, or NULL if the owner has left.
+ *
+ * @param data
+ *     Unused.
+ *
+ * @return
+ *     The owner's guac_protocol_version, cast to a pointer, or
+ *     GUAC_PROTOCOL_VERSION_UNKNOWN if there is no owner.
+ */
+static void* __guac_ipmi_owner_version(guac_user* user, void* data) {
+
+    if (user == NULL)
+        return (void*) ((intptr_t) GUAC_PROTOCOL_VERSION_UNKNOWN);
+
+    return (void*) ((intptr_t) user->info.protocol_version);
+
+}
+
+/**
+ * Prompts the owner for a missing username and/or password with a "required"
+ * instruction, if the owner supports it and can answer it, and waits until
+ * the values arrive or the connection begins stopping. If the owner cannot be
+ * prompted, the missing values stay blank, as configured.
+ *
+ * @param client
+ *     The client whose credentials may be missing.
+ *
+ * @return
+ *     Zero if the connection should continue, non-zero if it began stopping
+ *     while waiting.
+ */
+static int __guac_ipmi_prompt_credentials(guac_client* client) {
+
+    guac_ipmi_client* ipmi_client = (guac_ipmi_client*) client->data;
+    guac_ipmi_settings* settings = ipmi_client->settings;
+
+    /* A read-only owner has no argv handler, so could never answer */
+    if (settings->read_only
+            || (settings->username != NULL && settings->password != NULL))
+        return 0;
+
+    /* libguac records the owner's protocol version only after the join
+     * handler (which started this thread) returns, so wait briefly for it
+     * before asking whether the owner supports "required" */
+    for (int waited = 0; waited < GUAC_IPMI_OWNER_VERSION_TIMEOUT;
+            waited += GUAC_IPMI_OWNER_VERSION_INTERVAL) {
+
+        if (__guac_ipmi_should_stop(client))
+            return 1;
+
+        if ((intptr_t) guac_client_for_owner(client,
+                    __guac_ipmi_owner_version, NULL)
+                != GUAC_PROTOCOL_VERSION_UNKNOWN)
+            break;
+
+        guac_timestamp_msleep(GUAC_IPMI_OWNER_VERSION_INTERVAL);
+
+    }
+
+    if (!guac_client_owner_supports_required(client))
+        return 0;
+
+    const char* params[3] = { NULL };
+    int count = 0;
+
+    if (settings->username == NULL) {
+        guac_argv_register(GUAC_IPMI_ARGV_USERNAME,
+                guac_ipmi_argv_credential_callback, NULL,
+                GUAC_ARGV_OPTION_ONCE);
+        params[count++] = GUAC_IPMI_ARGV_USERNAME;
+    }
+
+    if (settings->password == NULL) {
+        guac_argv_register(GUAC_IPMI_ARGV_PASSWORD,
+                guac_ipmi_argv_credential_callback, NULL,
+                GUAC_ARGV_OPTION_ONCE);
+        params[count++] = GUAC_IPMI_ARGV_PASSWORD;
+    }
+
+    guac_client_owner_send_required(client, params);
+
+    /* The values are stored in the settings before guac_argv_await()
+     * returns, which is non-zero only if the free handler called
+     * guac_argv_stop() */
+    return guac_argv_await(params);
+
+}
+
 void* guac_ipmi_client_thread(void* data) {
 
     guac_client* client = (guac_client*) data;
@@ -385,6 +492,13 @@ void* guac_ipmi_client_thread(void* data) {
     guac_thread input_thread;
     char buffer[8192];
     int wait_result;
+
+    /* Obtain any missing credentials before anything touches the BMC */
+    if (__guac_ipmi_prompt_credentials(client)) {
+        guac_client_log(client, GUAC_LOG_DEBUG, "Connection stopped while "
+                "waiting for credentials.");
+        return NULL;
+    }
 
     guac_client_set_info(client, &(guac_client_info) {
         .username = settings->username,
