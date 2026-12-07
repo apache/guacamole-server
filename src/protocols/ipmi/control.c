@@ -360,7 +360,7 @@ static guac_ipmi_power_action guac_ipmi_control_power_action(const char* cmd) {
 
 /**
  * Attempts to acquire the shared chassis operation lock, so control-channel
- * operations and the in-terminal menu never run overlapping BMC sessions.
+ * operations never run overlapping BMC sessions.
  *
  * @param ipmi_client
  *     The guac_ipmi_client whose chassis operation lock should be acquired.
@@ -371,12 +371,12 @@ static guac_ipmi_power_action guac_ipmi_control_power_action(const char* cmd) {
  */
 static int guac_ipmi_control_try_acquire(guac_ipmi_client* ipmi_client) {
     int acquired = 0;
-    pthread_mutex_lock(&ipmi_client->menu_lock);
+    pthread_mutex_lock(&ipmi_client->chassis_lock);
     if (!ipmi_client->chassis_busy) {
         ipmi_client->chassis_busy = true;
         acquired = 1;
     }
-    pthread_mutex_unlock(&ipmi_client->menu_lock);
+    pthread_mutex_unlock(&ipmi_client->chassis_lock);
     return acquired;
 }
 
@@ -388,9 +388,9 @@ static int guac_ipmi_control_try_acquire(guac_ipmi_client* ipmi_client) {
  *     The guac_ipmi_client whose chassis operation lock should be released.
  */
 static void guac_ipmi_control_release(guac_ipmi_client* ipmi_client) {
-    pthread_mutex_lock(&ipmi_client->menu_lock);
+    pthread_mutex_lock(&ipmi_client->chassis_lock);
     ipmi_client->chassis_busy = false;
-    pthread_mutex_unlock(&ipmi_client->menu_lock);
+    pthread_mutex_unlock(&ipmi_client->chassis_lock);
 }
 
 /**
@@ -429,8 +429,8 @@ static void guac_ipmi_control_dispatch(guac_user* user, const char* line) {
     }
 
     /* Every remaining command opens a short-lived chassis session to the BMC.
-     * Serialize them all — status/SEL reads included — with each other and the
-     * in-terminal menu, so a single connection cannot open many concurrent
+     * Serialize them all — status/SEL reads included — with each other, so a
+     * single connection cannot open many concurrent
      * RMCP+ sessions and exhaust the BMC's session slots. */
     if (!guac_ipmi_control_try_acquire(ipmi_client)) {
         guac_ipmi_control_send_result(user, id, false,

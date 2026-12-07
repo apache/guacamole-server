@@ -19,7 +19,6 @@
 
 #include "input.h"
 #include "ipmi.h"
-#include "menu.h"
 #include "terminal/terminal.h"
 
 #include <guacamole/client.h>
@@ -64,25 +63,6 @@ int guac_ipmi_user_key_handler(guac_user* user, int keysym, int pressed) {
     /* Skip if terminal not yet ready */
     if (term == NULL)
         return 0;
-
-    /* While the control menu is open, interpret key presses as menu commands
-     * rather than forwarding them to the serial console. Key releases are
-     * ignored. The shared menu_open flag is read under menu_lock. */
-    pthread_mutex_lock(&ipmi_client->menu_lock);
-    int menu_open = ipmi_client->menu_open;
-    pthread_mutex_unlock(&ipmi_client->menu_lock);
-    if (menu_open) {
-        if (pressed)
-            guac_ipmi_menu_handle_key(client, keysym);
-        return 0;
-    }
-
-    /* Open the control menu when the menu key (Ctrl + ']') is pressed */
-    if (pressed && keysym == GUAC_IPMI_MENU_KEYSYM
-            && guac_terminal_get_mod_ctrl(term)) {
-        guac_ipmi_menu_open(client);
-        return 0;
-    }
 
     /* Send key to terminal */
     guac_terminal_send_key(term, keysym, pressed);

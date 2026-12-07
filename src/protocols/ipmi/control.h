@@ -30,7 +30,7 @@
  * server pushes JSON state/result/event messages back on outbound pipe streams
  * of the same name. This keeps chassis control and telemetry off the serial
  * console stream so any client (browser panel, native TUI) can render it
- * natively. The in-terminal Ctrl+] menu remains as a portable fallback.
+ * natively.
  *
  * Inbound (client -> server) messages are JSON objects, each terminated by a
  * newline, written to the client-opened pipe stream. A single inbound stream

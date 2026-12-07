@@ -128,7 +128,7 @@ typedef enum guac_ipmi_privilege_level {
 /**
  * A chassis power action which may be performed against the BMC, either
  * automatically when the connection is established or on demand via the
- * in-terminal control menu.
+ * out-of-band control channel.
  */
 typedef enum guac_ipmi_power_action {
 

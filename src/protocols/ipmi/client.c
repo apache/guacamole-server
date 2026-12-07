@@ -78,9 +78,7 @@ int guac_client_init(guac_client* client) {
     ipmi_client->console_fd = -1;
     ipmi_client->sol_connected = false;
     pthread_mutex_init(&ipmi_client->state_lock, NULL);
-    ipmi_client->menu_open = false;
-    ipmi_client->menu_pending_action = GUAC_IPMI_POWER_NONE;
-    pthread_mutex_init(&ipmi_client->menu_lock, NULL);
+    pthread_mutex_init(&ipmi_client->chassis_lock, NULL);
 
     /* Set handlers */
     client->join_handler = guac_ipmi_user_join_handler;
@@ -152,7 +150,7 @@ int guac_ipmi_client_free_handler(guac_client* client) {
     if (ipmi_client->settings != NULL)
         guac_ipmi_settings_free(ipmi_client->settings);
 
-    pthread_mutex_destroy(&ipmi_client->menu_lock);
+    pthread_mutex_destroy(&ipmi_client->chassis_lock);
     pthread_mutex_destroy(&ipmi_client->state_lock);
 
     guac_mem_free(ipmi_client);

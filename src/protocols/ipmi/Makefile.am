@@ -38,7 +38,6 @@ libguac_client_ipmi_la_SOURCES = \
     control.c                    \
     input.c                      \
     ipmi.c                       \
-    menu.c                       \
     pipe.c                       \
     settings.c                   \
     user.c
@@ -51,7 +50,6 @@ noinst_HEADERS =     \
     control.h        \
     input.h          \
     ipmi.h           \
-    menu.h           \
     pipe.h           \
     settings.h       \
     settings-parse.h \
