@@ -627,6 +627,7 @@ char* guac_ipmi_parse_k_g(guac_user* user, const char* raw,
                     || !isxdigit((unsigned char) nibbles[1])) {
                 guac_user_log(user, GUAC_LOG_WARNING, "K_g key contains an "
                         "invalid hexadecimal digit; ignoring.");
+                explicit_bzero(buffer, bytes);
                 guac_mem_free(buffer);
                 return NULL;
             }
@@ -737,6 +738,8 @@ guac_ipmi_settings* guac_ipmi_parse_args(guac_user* user,
         guac_user_parse_args_string(user, GUAC_IPMI_CLIENT_ARGS, argv,
                 IDX_K_G, NULL);
     settings->k_g = guac_ipmi_parse_k_g(user, raw_k_g, &settings->k_g_length);
+    if (raw_k_g != NULL)
+        explicit_bzero(raw_k_g, strlen(raw_k_g));
     guac_mem_free(raw_k_g);
 
     /* Read privilege level, applying the default here so the parser itself
@@ -832,6 +835,18 @@ guac_ipmi_settings* guac_ipmi_parse_args(guac_user* user,
     settings->sol_payload_instance =
         guac_user_parse_args_int(user, GUAC_IPMI_CLIENT_ARGS, argv,
                 IDX_SOL_PAYLOAD_INSTANCE, GUAC_IPMI_DEFAULT_SOL_PAYLOAD_INSTANCE);
+
+    int instance = settings->sol_payload_instance;
+    if (instance < GUAC_IPMI_MIN_SOL_PAYLOAD_INSTANCE
+            || instance > GUAC_IPMI_MAX_SOL_PAYLOAD_INSTANCE) {
+        guac_user_log(user, GUAC_LOG_WARNING, "SOL payload instance %i is "
+                "outside the range %i-%i; using the default of %i.",
+                instance,
+                GUAC_IPMI_MIN_SOL_PAYLOAD_INSTANCE,
+                GUAC_IPMI_MAX_SOL_PAYLOAD_INSTANCE,
+                GUAC_IPMI_DEFAULT_SOL_PAYLOAD_INSTANCE);
+        settings->sol_payload_instance = GUAC_IPMI_DEFAULT_SOL_PAYLOAD_INSTANCE;
+    }
 
     /* Read pre-connect power and boot actions, applying their defaults and
      * warnings here so the parsers themselves stay pure converters */

@@ -36,6 +36,16 @@ int guac_ipmi_pipe_handler(guac_user* user, guac_stream* stream,
 
     /* Redirect STDIN if pipe has required name */
     if (strcmp(name, GUAC_IPMI_STDIN_PIPE_NAME) == 0) {
+
+        /* Refuse the stream until the terminal exists */
+        if (ipmi_client->term == NULL) {
+            guac_protocol_send_ack(user->socket, stream,
+                    "Terminal not yet available.",
+                    GUAC_PROTOCOL_STATUS_RESOURCE_CONFLICT);
+            guac_socket_flush(user->socket);
+            return 0;
+        }
+
         guac_terminal_send_stream(ipmi_client->term, user, stream);
         return 0;
     }

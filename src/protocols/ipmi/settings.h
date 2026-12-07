@@ -45,6 +45,16 @@
 #define GUAC_IPMI_DEFAULT_SOL_PAYLOAD_INSTANCE 1
 
 /**
+ * The lowest valid SOL payload instance.
+ */
+#define GUAC_IPMI_MIN_SOL_PAYLOAD_INSTANCE 1
+
+/**
+ * The highest valid SOL payload instance, as accepted by libipmiconsole.
+ */
+#define GUAC_IPMI_MAX_SOL_PAYLOAD_INSTANCE 15
+
+/**
  * The default privilege level requested when none is specified. OPERATOR is
  * the level the IPMI specification requires for chassis control (power, boot
  * options, identify), while USER is commonly refused SOL activation ("privilege

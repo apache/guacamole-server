@@ -167,6 +167,12 @@ int guac_ipmi_control_json_get(const char* json, const char* key,
 static void guac_ipmi_control_send(guac_user* user, const char* json) {
 
     guac_stream* stream = guac_user_alloc_stream(user);
+    if (stream == NULL) {
+        guac_user_log(user, GUAC_LOG_WARNING, "No stream available for an "
+                "IPMI control message; dropping it.");
+        return;
+    }
+
     guac_protocol_send_pipe(user->socket, stream, "application/json",
             GUAC_IPMI_CONTROL_PIPE_NAME);
     guac_protocol_send_blob(user->socket, stream, json, strlen(json));

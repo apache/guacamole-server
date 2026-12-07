@@ -31,6 +31,11 @@ int guac_ipmi_clipboard_handler(guac_user* user, guac_stream* stream,
     /* Clear clipboard and prepare for new data */
     guac_client* client = user->client;
     guac_ipmi_client* ipmi_client = (guac_ipmi_client*) client->data;
+
+    /* Ignore clipboard data until the terminal exists */
+    if (ipmi_client->term == NULL)
+        return 0;
+
     guac_terminal_clipboard_reset(ipmi_client->term, mimetype);
 
     /* Set handlers for clipboard stream */
@@ -56,7 +61,8 @@ int guac_ipmi_clipboard_blob_handler(guac_user* user, guac_stream* stream,
         guac_recording_report_clipboard_blob(ipmi_client->recording, stream, data, length);
 
     /* Append new data */
-    guac_terminal_clipboard_append(ipmi_client->term, data, length);
+    if (ipmi_client->term != NULL)
+        guac_terminal_clipboard_append(ipmi_client->term, data, length);
 
     return 0;
 }

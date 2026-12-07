@@ -99,8 +99,9 @@ int guac_ipmi_user_leave_handler(guac_user* user) {
     guac_ipmi_client* ipmi_client =
         (guac_ipmi_client*) user->client->data;
 
-    /* Remove the user from the terminal */
-    guac_terminal_remove_user(ipmi_client->term, user);
+    /* Remove the user from the terminal, if the terminal exists yet */
+    if (ipmi_client->term != NULL)
+        guac_terminal_remove_user(ipmi_client->term, user);
 
     /* Free settings if not owner (owner settings will be freed with client) */
     if (!user->owner) {
