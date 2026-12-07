@@ -1467,10 +1467,20 @@ then
     # The SOL console is driven by libipmiconsole, while chassis power
     # management is driven by libfreeipmi.
     AC_CHECK_HEADER([ipmiconsole.h],, [have_freeipmi=no])
+    AC_CHECK_HEADER([freeipmi/freeipmi.h],, [have_freeipmi=no])
     AC_CHECK_LIB([ipmiconsole], [ipmiconsole_ctx_create],
                  [IPMI_LIBS="$IPMI_LIBS -lipmiconsole"], [have_freeipmi=no])
     AC_CHECK_LIB([freeipmi], [ipmi_ctx_create],
                  [IPMI_LIBS="$IPMI_LIBS -lfreeipmi"], [have_freeipmi=no])
+
+    # Fail rather than silently omit IPMI support if it was explicitly
+    # requested
+    if test "x$with_ipmi" = "xyes" -a "x$have_freeipmi" != "xyes"
+    then
+        AC_MSG_ERROR([IPMI support was requested (--with-ipmi=yes), but the
+                      FreeIPMI headers or libraries (libipmiconsole and
+                      libfreeipmi) could not be found.])
+    fi
 fi
 
 AM_CONDITIONAL([ENABLE_IPMI], [test "x${have_freeipmi}" = "xyes" \

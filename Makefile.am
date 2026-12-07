@@ -35,13 +35,13 @@ DIST_SUBDIRS =               \
     src/guacenc              \
     src/guaclog              \
     src/pulse                \
+    src/protocols/ipmi       \
     src/protocols/kubernetes \
     src/protocols/rdp        \
     src/protocols/serial     \
     src/protocols/spice      \
     src/protocols/ssh        \
     src/protocols/telnet     \
-    src/protocols/ipmi       \
     src/protocols/vnc
 
 SUBDIRS =        \
