@@ -27,6 +27,7 @@
 #include <guacamole/mem.h>
 #include <guacamole/protocol.h>
 #include <guacamole/recording.h>
+#include <guacamole/string.h>
 #include <guacamole/thread.h>
 #include <guacamole/timestamp.h>
 #include <ipmiconsole.h>
@@ -348,6 +349,33 @@ static ipmiconsole_ctx_t __guac_ipmi_create_session(guac_client* client) {
 
 }
 
+/**
+ * Callback for guac_client_for_owner() which records the owner as the
+ * requester of the given job, so that it is logged on their behalf.
+ *
+ * @param user
+ *     The owner of the connection, or NULL if the owner has left.
+ *
+ * @param data
+ *     The guac_ipmi_job to update.
+ *
+ * @return
+ *     Always NULL.
+ */
+static void* __guac_ipmi_set_owner_requester(guac_user* user, void* data) {
+
+    guac_ipmi_job* job = (guac_ipmi_job*) data;
+
+    if (user != NULL)
+        guac_ipmi_job_set_requester(job, user);
+    else
+        guac_strlcpy(job->requester_name, "connect-time",
+                sizeof(job->requester_name));
+
+    return NULL;
+
+}
+
 void* guac_ipmi_client_thread(void* data) {
 
     guac_client* client = (guac_client*) data;
@@ -483,6 +511,10 @@ void* guac_ipmi_client_thread(void* data) {
         .type = GUAC_IPMI_JOB_CONNECT_ACTIONS,
         .action = settings->power_on_connect
     };
+
+    /* The connect-time actions are logged as requested by the owner */
+    guac_client_for_owner(client, __guac_ipmi_set_owner_requester,
+            &connect_job);
 
     /* The current boot device is read and the worker started under
      * state_lock, so that a boot device set through argv in the meantime is

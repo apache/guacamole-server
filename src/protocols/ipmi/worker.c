@@ -379,6 +379,111 @@ static void guac_ipmi_worker_run(guac_ipmi_worker* worker,
 }
 
 /**
+ * Returns the name of the given power action as requested over the control
+ * pipe, for logging.
+ *
+ * @param action
+ *     The power action.
+ *
+ * @return
+ *     A static, human-readable name for the power action.
+ */
+static const char* guac_ipmi_power_action_name(guac_ipmi_power_action action) {
+
+    switch (action) {
+
+        case GUAC_IPMI_POWER_ON:
+            return "power-on";
+
+        case GUAC_IPMI_POWER_OFF:
+            return "power-off";
+
+        case GUAC_IPMI_POWER_CYCLE:
+            return "power-cycle";
+
+        case GUAC_IPMI_POWER_RESET:
+            return "hard-reset";
+
+        case GUAC_IPMI_POWER_SOFT_SHUTDOWN:
+            return "soft-shutdown";
+
+        case GUAC_IPMI_POWER_DIAGNOSTIC_INTERRUPT:
+            return "diagnostic-interrupt";
+
+        default:
+            return "no power action";
+
+    }
+
+}
+
+/**
+ * Logs, at the INFO level, which user requested the given job and how it
+ * ended. The requester's name was copied into the job when it was submitted,
+ * as the user may have left since.
+ *
+ * @param worker
+ *     The worker which performed the job.
+ *
+ * @param job
+ *     The job which was performed.
+ *
+ * @param outcome
+ *     The outcome of the job.
+ */
+static void guac_ipmi_worker_log_outcome(guac_ipmi_worker* worker,
+        const guac_ipmi_job* job, const guac_ipmi_job_outcome* outcome) {
+
+    bool ok = (outcome->status == 0);
+    const char* action;
+
+    switch (job->type) {
+
+        case GUAC_IPMI_JOB_POWER:
+            action = guac_ipmi_power_action_name(job->action);
+            break;
+
+        case GUAC_IPMI_JOB_STATUS:
+            action = "refresh-status";
+            ok = (outcome->power != GUAC_IPMI_POWER_STATE_UNKNOWN);
+            break;
+
+        case GUAC_IPMI_JOB_IDENTIFY:
+            action = "identify";
+            break;
+
+        case GUAC_IPMI_JOB_SEL:
+            action = "read-sel";
+            break;
+
+        case GUAC_IPMI_JOB_BOOT:
+            action = "a boot device override";
+            break;
+
+        case GUAC_IPMI_JOB_CONNECT_ACTIONS:
+            action = "connect-time actions";
+            ok = (outcome->power != GUAC_IPMI_POWER_STATE_UNKNOWN);
+            break;
+
+        default:
+            return;
+
+    }
+
+    const char* result = ok ? "succeeded" : "failed";
+    if (job->type == GUAC_IPMI_JOB_SEL
+            && outcome->status == GUAC_IPMI_CHASSIS_CANCELLED)
+        result = "cancelled";
+
+    const char* name = job->requester_name[0] != '\0'
+            ? job->requester_name : job->requester_id;
+
+    guac_ipmi_worker_logf(worker, GUAC_LOG_INFO, "User \"%s\" requested "
+            "%s: %s.", name, action, result);
+
+}
+
+/**
  * Writes the "result" line of a job, and starts any System Event Log
  * download, for the user which requested it.
  *
@@ -586,6 +691,7 @@ static void* guac_ipmi_worker_thread(void* data) {
 
         guac_ipmi_job_outcome outcome;
         guac_ipmi_worker_run(worker, &job, &outcome);
+        guac_ipmi_worker_log_outcome(worker, &job, &outcome);
 
         /* Deliver the result unless the worker was stopped meanwhile, without
          * holding the lock across socket writes */

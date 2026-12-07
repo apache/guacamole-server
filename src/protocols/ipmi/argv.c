@@ -22,6 +22,7 @@
 #include "ipmi.h"
 #include "settings-parse.h"
 #include "terminal/terminal.h"
+#include "user.h"
 #include "worker.h"
 
 #include <guacamole/protocol.h>
@@ -216,6 +217,18 @@ int guac_ipmi_argv_callback(guac_user* user, const char* mimetype,
     guac_client* client = user->client;
     guac_ipmi_client* ipmi_client = (guac_ipmi_client*) client->data;
     guac_terminal* terminal = ipmi_client->term;
+
+    /* A boot device override is a BMC write, refused (and not echoed) for
+     * users who may not control the chassis */
+    bool boot_argument = strcmp(name, GUAC_IPMI_ARGV_BOOT_DEVICE) == 0
+            || strcmp(name, GUAC_IPMI_ARGV_BOOT_DEVICE_PERSISTENT) == 0;
+
+    guac_ipmi_user* ipmi_user = (guac_ipmi_user*) user->data;
+    if (boot_argument && ipmi_user->settings->disable_power_control) {
+        guac_user_log(user, GUAC_LOG_WARNING, "Ignoring \"%s\": chassis "
+                "control is disabled for this user.", name);
+        return 1;
+    }
 
     /* Apply a new boot device override */
     if (strcmp(name, GUAC_IPMI_ARGV_BOOT_DEVICE) == 0)

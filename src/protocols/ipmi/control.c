@@ -457,6 +457,9 @@ static guac_ipmi_access guac_ipmi_status_user_access(
     if (ipmi_user->settings->read_only)
         return GUAC_IPMI_ACCESS_READ_ONLY;
 
+    if (ipmi_user->settings->disable_power_control)
+        return GUAC_IPMI_ACCESS_NO_POWER;
+
     return GUAC_IPMI_ACCESS_CONTROL;
 
 }

@@ -409,6 +409,13 @@ typedef struct guac_ipmi_settings {
     bool read_only;
 
     /**
+     * Whether this user is denied chassis control: power actions, identify,
+     * SEL reads, status refreshes and boot device overrides. The user can
+     * still use the console unless read_only is also set.
+     */
+    bool disable_power_control;
+
+    /**
      * The maximum size of the scrollback buffer in rows.
      */
     int max_scrollback;

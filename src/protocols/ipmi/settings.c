@@ -76,6 +76,7 @@ const char* GUAC_IPMI_CLIENT_ARGS[] = {
     "chassis-retransmission-timeout",
     "sel-max-entries",
     "identify-interval",
+    "disable-power-control",
     NULL
 };
 
@@ -310,6 +311,13 @@ enum IPMI_ARGS_IDX {
      * to GUAC_IPMI_DEFAULT_IDENTIFY_INTERVAL.
      */
     IDX_IDENTIFY_INTERVAL,
+
+    /**
+     * "true" if this user may not control the chassis (power actions,
+     * identify, SEL, status refresh and boot device overrides), "false" or
+     * blank otherwise.
+     */
+    IDX_DISABLE_POWER_CONTROL,
 
     IPMI_ARGS_COUNT
 };
@@ -927,6 +935,11 @@ guac_ipmi_settings* guac_ipmi_parse_args(guac_user* user,
     settings->read_only =
         guac_user_parse_args_boolean(user, GUAC_IPMI_CLIENT_ARGS, argv,
                 IDX_READ_ONLY, false);
+
+    /* Chassis control */
+    settings->disable_power_control =
+        guac_user_parse_args_boolean(user, GUAC_IPMI_CLIENT_ARGS, argv,
+                IDX_DISABLE_POWER_CONTROL, false);
 
     /* Read maximum scrollback size */
     settings->max_scrollback =

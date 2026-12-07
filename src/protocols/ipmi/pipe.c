@@ -21,6 +21,7 @@
 #include "ipmi.h"
 #include "pipe.h"
 #include "terminal/terminal.h"
+#include "user.h"
 
 #include <guacamole/protocol.h>
 #include <guacamole/socket.h>
@@ -50,8 +51,19 @@ int guac_ipmi_pipe_handler(guac_user* user, guac_stream* stream,
         return 0;
     }
 
-    /* Out-of-band control/status channel */
+    /* Chassis action requests, unless this user may not control the
+     * chassis */
     if (strcmp(name, GUAC_IPMI_CONTROL_PIPE_NAME) == 0) {
+
+        guac_ipmi_user* ipmi_user = (guac_ipmi_user*) user->data;
+        if (ipmi_user->settings->disable_power_control) {
+            guac_protocol_send_ack(user->socket, stream,
+                    "Chassis control is disabled for this user.",
+                    GUAC_PROTOCOL_STATUS_CLIENT_FORBIDDEN);
+            guac_socket_flush(user->socket);
+            return 0;
+        }
+
         guac_ipmi_control_open(user, stream);
         return 0;
     }
