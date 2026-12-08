@@ -699,14 +699,18 @@ static void* __guac_ipmi_owner_version(guac_user* user, void* data) {
  * Prompts the owner for a missing username and/or password with a "required"
  * instruction, if the owner supports it and can answer it, and waits until
  * the values arrive or the connection begins stopping. If the owner cannot be
- * prompted, the missing values stay blank, as configured.
+ * prompted, the missing values stay blank, as configured. If the prompt ends
+ * without the owner supplying every value (libguac also ends it when another
+ * user sends a value, which is refused), the connection is aborted rather
+ * than continuing with blank credentials.
  *
  * @param client
  *     The client whose credentials may be missing.
  *
  * @return
  *     Zero if the connection should continue, non-zero if it began stopping
- *     while waiting.
+ *     while waiting or was aborted because the owner did not supply the
+ *     credentials.
  */
 static int __guac_ipmi_prompt_credentials(guac_client* client) {
 
@@ -761,7 +765,18 @@ static int __guac_ipmi_prompt_credentials(guac_client* client) {
     /* The values are stored in the settings before guac_argv_await()
      * returns, which is non-zero only if the free handler called
      * guac_argv_stop() */
-    return guac_argv_await(params);
+    if (guac_argv_await(params))
+        return 1;
+
+    /* libguac counts a refused value as received, so a value sent by any
+     * user other than the owner ends the wait with the setting still unset */
+    if (settings->username == NULL || settings->password == NULL) {
+        guac_client_abort(client, GUAC_PROTOCOL_STATUS_CLIENT_UNAUTHORIZED,
+                "Credentials were not supplied by the connection owner.");
+        return 1;
+    }
+
+    return 0;
 
 }
 

@@ -406,8 +406,7 @@ int guac_ipmi_argv_credential_callback(guac_user* user,
     /* Only the owner was asked. Note that libguac marks a
      * GUAC_ARGV_OPTION_ONCE argument as received even when this callback
      * refuses it, so a non-owner answering first ends the owner's prompt with
-     * the value still blank; the connection then proceeds as if the value
-     * had been left blank in the connection parameters. */
+     * the value still unset; the client thread then aborts the connection. */
     if (!user->owner) {
         guac_user_log(user, GUAC_LOG_WARNING, "Ignoring \"%s\" from a user "
                 "other than the connection owner.", name);
