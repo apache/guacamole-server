@@ -74,7 +74,7 @@ typedef struct guac_ipmi_sel_download {
 } guac_ipmi_sel_download;
 
 /**
- * A mapping between an action name and its guac_ipmi_action value.
+ * A mapping between an action name and the action it requests.
  */
 typedef struct guac_ipmi_action_name {
 
@@ -84,9 +84,14 @@ typedef struct guac_ipmi_action_name {
     const char* name;
 
     /**
-     * The action.
+     * The kind of action.
      */
     guac_ipmi_action action;
+
+    /**
+     * The power action, for GUAC_IPMI_ACTION_POWER, or GUAC_IPMI_POWER_NONE.
+     */
+    guac_ipmi_power_action power;
 
 } guac_ipmi_action_name;
 
@@ -94,16 +99,16 @@ typedef struct guac_ipmi_action_name {
  * Every action which may be requested, by name.
  */
 static const guac_ipmi_action_name GUAC_IPMI_ACTION_NAMES[] = {
-    { "power-on",             GUAC_IPMI_ACTION_POWER_ON },
-    { "power-off",            GUAC_IPMI_ACTION_POWER_OFF },
-    { "power-cycle",          GUAC_IPMI_ACTION_POWER_CYCLE },
-    { "hard-reset",           GUAC_IPMI_ACTION_HARD_RESET },
-    { "soft-shutdown",        GUAC_IPMI_ACTION_SOFT_SHUTDOWN },
-    { "diagnostic-interrupt", GUAC_IPMI_ACTION_DIAGNOSTIC_INTERRUPT },
-    { "identify",             GUAC_IPMI_ACTION_IDENTIFY },
-    { "refresh-status",       GUAC_IPMI_ACTION_REFRESH_STATUS },
-    { "read-sel",             GUAC_IPMI_ACTION_READ_SEL },
-    { "break",                GUAC_IPMI_ACTION_BREAK }
+    { "power-on",             GUAC_IPMI_ACTION_POWER,          GUAC_IPMI_POWER_ON },
+    { "power-off",            GUAC_IPMI_ACTION_POWER,          GUAC_IPMI_POWER_OFF },
+    { "power-cycle",          GUAC_IPMI_ACTION_POWER,          GUAC_IPMI_POWER_CYCLE },
+    { "hard-reset",           GUAC_IPMI_ACTION_POWER,          GUAC_IPMI_POWER_RESET },
+    { "soft-shutdown",        GUAC_IPMI_ACTION_POWER,          GUAC_IPMI_POWER_SOFT_SHUTDOWN },
+    { "diagnostic-interrupt", GUAC_IPMI_ACTION_POWER,          GUAC_IPMI_POWER_DIAGNOSTIC_INTERRUPT },
+    { "identify",             GUAC_IPMI_ACTION_IDENTIFY,       GUAC_IPMI_POWER_NONE },
+    { "refresh-status",       GUAC_IPMI_ACTION_REFRESH_STATUS, GUAC_IPMI_POWER_NONE },
+    { "read-sel",             GUAC_IPMI_ACTION_READ_SEL,       GUAC_IPMI_POWER_NONE },
+    { "break",                GUAC_IPMI_ACTION_BREAK,          GUAC_IPMI_POWER_NONE }
 };
 
 void guac_ipmi_control_feed_line(guac_ipmi_control_stream* cs,
@@ -147,7 +152,8 @@ void guac_ipmi_control_feed_line(guac_ipmi_control_stream* cs,
 }
 
 guac_ipmi_request_status guac_ipmi_control_parse_request(const char* line,
-        char* id, size_t id_len, guac_ipmi_action* action) {
+        char* id, size_t id_len, guac_ipmi_action* action,
+        guac_ipmi_power_action* power) {
 
     if (id_len > 0)
         id[0] = '\0';
@@ -186,6 +192,7 @@ guac_ipmi_request_status guac_ipmi_control_parse_request(const char* line,
             continue;
 
         *action = GUAC_IPMI_ACTION_NAMES[i].action;
+        *power = GUAC_IPMI_ACTION_NAMES[i].power;
 
         /* No action takes an argument */
         if (end != NULL)
@@ -196,6 +203,21 @@ guac_ipmi_request_status guac_ipmi_control_parse_request(const char* line,
     }
 
     return GUAC_IPMI_REQUEST_UNKNOWN_ACTION;
+
+}
+
+const char* guac_ipmi_control_power_action_name(guac_ipmi_power_action power) {
+
+    int count = sizeof(GUAC_IPMI_ACTION_NAMES)
+            / sizeof(GUAC_IPMI_ACTION_NAMES[0]);
+
+    for (int i = 0; i < count; i++) {
+        if (GUAC_IPMI_ACTION_NAMES[i].action == GUAC_IPMI_ACTION_POWER
+                && GUAC_IPMI_ACTION_NAMES[i].power == power)
+            return GUAC_IPMI_ACTION_NAMES[i].name;
+    }
+
+    return NULL;
 
 }
 
@@ -781,47 +803,6 @@ void guac_ipmi_control_free_sel_download(guac_user* user) {
 }
 
 /**
- * Maps a power action requested over the control pipe to the corresponding
- * guac_ipmi_power_action.
- *
- * @param action
- *     The requested action.
- *
- * @return
- *     The corresponding power action, or GUAC_IPMI_POWER_NONE if the action
- *     is not a power action.
- */
-static guac_ipmi_power_action guac_ipmi_control_power_action(
-        guac_ipmi_action action) {
-
-    switch (action) {
-
-        case GUAC_IPMI_ACTION_POWER_ON:
-            return GUAC_IPMI_POWER_ON;
-
-        case GUAC_IPMI_ACTION_POWER_OFF:
-            return GUAC_IPMI_POWER_OFF;
-
-        case GUAC_IPMI_ACTION_POWER_CYCLE:
-            return GUAC_IPMI_POWER_CYCLE;
-
-        case GUAC_IPMI_ACTION_HARD_RESET:
-            return GUAC_IPMI_POWER_RESET;
-
-        case GUAC_IPMI_ACTION_SOFT_SHUTDOWN:
-            return GUAC_IPMI_POWER_SOFT_SHUTDOWN;
-
-        case GUAC_IPMI_ACTION_DIAGNOSTIC_INTERRUPT:
-            return GUAC_IPMI_POWER_DIAGNOSTIC_INTERRUPT;
-
-        default:
-            return GUAC_IPMI_POWER_NONE;
-
-    }
-
-}
-
-/**
  * Parses and executes a single inbound request line. Every request is
  * answered with a "result" line, either right away or, for chassis
  * operations, once the chassis worker has performed it.
@@ -840,8 +821,10 @@ static void guac_ipmi_control_dispatch(guac_user* user, const char* line) {
 
     char id[GUAC_IPMI_CONTROL_ID_LENGTH + 1];
     guac_ipmi_action action;
+    guac_ipmi_power_action power;
 
-    switch (guac_ipmi_control_parse_request(line, id, sizeof(id), &action)) {
+    switch (guac_ipmi_control_parse_request(line, id, sizeof(id), &action,
+                &power)) {
 
         case GUAC_IPMI_REQUEST_OK:
             break;
@@ -895,6 +878,11 @@ static void guac_ipmi_control_dispatch(guac_user* user, const char* line) {
 
     switch (action) {
 
+        case GUAC_IPMI_ACTION_POWER:
+            job.type = GUAC_IPMI_JOB_POWER;
+            job.action = power;
+            break;
+
         case GUAC_IPMI_ACTION_REFRESH_STATUS:
             job.type = GUAC_IPMI_JOB_STATUS;
             break;
@@ -911,10 +899,11 @@ static void guac_ipmi_control_dispatch(guac_user* user, const char* line) {
             pthread_mutex_unlock(&ipmi_client->state_lock);
             break;
 
+        /* Nothing is queued for an action without a chassis job */
         default:
-            job.type = GUAC_IPMI_JOB_POWER;
-            job.action = guac_ipmi_control_power_action(action);
-            break;
+            guac_ipmi_status_send_result(user, id, GUAC_IPMI_RESULT_ERROR,
+                    "Unknown action.");
+            return;
 
     }
 

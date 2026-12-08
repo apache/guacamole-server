@@ -379,45 +379,6 @@ static void guac_ipmi_worker_run(guac_ipmi_worker* worker,
 }
 
 /**
- * Returns the name of the given power action as requested over the control
- * pipe, for logging.
- *
- * @param action
- *     The power action.
- *
- * @return
- *     A static, human-readable name for the power action.
- */
-static const char* guac_ipmi_power_action_name(guac_ipmi_power_action action) {
-
-    switch (action) {
-
-        case GUAC_IPMI_POWER_ON:
-            return "power-on";
-
-        case GUAC_IPMI_POWER_OFF:
-            return "power-off";
-
-        case GUAC_IPMI_POWER_CYCLE:
-            return "power-cycle";
-
-        case GUAC_IPMI_POWER_RESET:
-            return "hard-reset";
-
-        case GUAC_IPMI_POWER_SOFT_SHUTDOWN:
-            return "soft-shutdown";
-
-        case GUAC_IPMI_POWER_DIAGNOSTIC_INTERRUPT:
-            return "diagnostic-interrupt";
-
-        default:
-            return "no power action";
-
-    }
-
-}
-
-/**
  * Logs, at the INFO level, which user requested the given job and how it
  * ended. The requester's name was copied into the job when it was submitted,
  * as the user may have left since.
@@ -440,7 +401,7 @@ static void guac_ipmi_worker_log_outcome(guac_ipmi_worker* worker,
     switch (job->type) {
 
         case GUAC_IPMI_JOB_POWER:
-            action = guac_ipmi_power_action_name(job->action);
+            action = guac_ipmi_control_power_action_name(job->action);
             break;
 
         case GUAC_IPMI_JOB_STATUS:

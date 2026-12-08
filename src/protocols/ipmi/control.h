@@ -84,39 +84,18 @@
 #define GUAC_IPMI_STATUS_LINE_LENGTH 256
 
 /**
- * An action which may be requested over the GUAC_IPMI_CONTROL_PIPE_NAME pipe.
+ * The kind of action which may be requested over the
+ * GUAC_IPMI_CONTROL_PIPE_NAME pipe. Which power action a
+ * GUAC_IPMI_ACTION_POWER request asks for is given separately, as a
+ * guac_ipmi_power_action.
  */
 typedef enum guac_ipmi_action {
 
     /**
-     * Power the chassis on.
+     * A chassis power action: power on, power off, power cycle, hard reset,
+     * soft shutdown or diagnostic interrupt.
      */
-    GUAC_IPMI_ACTION_POWER_ON,
-
-    /**
-     * Power the chassis off.
-     */
-    GUAC_IPMI_ACTION_POWER_OFF,
-
-    /**
-     * Power cycle the chassis.
-     */
-    GUAC_IPMI_ACTION_POWER_CYCLE,
-
-    /**
-     * Hard reset the chassis.
-     */
-    GUAC_IPMI_ACTION_HARD_RESET,
-
-    /**
-     * Ask the operating system to shut down (ACPI).
-     */
-    GUAC_IPMI_ACTION_SOFT_SHUTDOWN,
-
-    /**
-     * Pulse a diagnostic interrupt (NMI).
-     */
-    GUAC_IPMI_ACTION_DIAGNOSTIC_INTERRUPT,
+    GUAC_IPMI_ACTION_POWER,
 
     /**
      * Turn the chassis identify LED on for the identify interval.
@@ -321,14 +300,34 @@ void guac_ipmi_control_feed_line(guac_ipmi_control_stream* cs,
  *     GUAC_IPMI_CONTROL_ID_LENGTH + 1 bytes for any id to be accepted.
  *
  * @param action
- *     The variable receiving the action, set only when GUAC_IPMI_REQUEST_OK,
- *     or GUAC_IPMI_REQUEST_UNEXPECTED_ARGUMENT is returned.
+ *     The variable receiving the kind of action, set only when
+ *     GUAC_IPMI_REQUEST_OK or GUAC_IPMI_REQUEST_UNEXPECTED_ARGUMENT is
+ *     returned.
+ *
+ * @param power
+ *     The variable receiving the power action of a GUAC_IPMI_ACTION_POWER
+ *     request, or GUAC_IPMI_POWER_NONE for any other kind of action. Set
+ *     whenever action is set.
  *
  * @return
  *     The outcome of parsing the line.
  */
 guac_ipmi_request_status guac_ipmi_control_parse_request(const char* line,
-        char* id, size_t id_len, guac_ipmi_action* action);
+        char* id, size_t id_len, guac_ipmi_action* action,
+        guac_ipmi_power_action* power);
+
+/**
+ * Returns the name under which the given power action is requested over the
+ * GUAC_IPMI_CONTROL_PIPE_NAME pipe, such as "power-cycle".
+ *
+ * @param power
+ *     The power action.
+ *
+ * @return
+ *     The static name of the power action, or NULL if it has none (such as
+ *     GUAC_IPMI_POWER_NONE).
+ */
+const char* guac_ipmi_control_power_action_name(guac_ipmi_power_action power);
 
 /**
  * Formats the "version" status line.
