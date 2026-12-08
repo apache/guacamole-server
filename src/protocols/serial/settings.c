@@ -69,7 +69,7 @@ const char* GUAC_SERIAL_CLIENT_ARGS[] = {
     "recording-include-clipboard",
     "create-recording-path",
     "recording-write-existing",
-    "auto-reconnect",
+    "disable-auto-reconnect",
     "line-ending",
     "local-echo",
     "hangup-on-close",
@@ -293,10 +293,11 @@ enum SERIAL_ARGS_IDX {
     IDX_RECORDING_WRITE_EXISTING,
 
     /**
-     * Whether the connection should automatically reconnect if the serial line
-     * is dropped. Defaults to true.
+     * Whether automatic reconnection should be disabled, such that the session
+     * ends if the serial line is dropped. By default, automatic reconnection
+     * is enabled.
      */
-    IDX_AUTO_RECONNECT,
+    IDX_DISABLE_AUTO_RECONNECT,
 
     /**
      * The line ending written to the serial line for the operator's outgoing
@@ -756,10 +757,10 @@ guac_serial_settings* guac_serial_parse_args(guac_user* user,
     if (settings->paste_delay < 0)
         settings->paste_delay = 0;
 
-    /* Parse auto-reconnect flag */
+    /* Automatic reconnection is enabled unless explicitly disabled */
     settings->auto_reconnect =
-        guac_user_parse_args_boolean(user, GUAC_SERIAL_CLIENT_ARGS, argv,
-                IDX_AUTO_RECONNECT, true);
+        !guac_user_parse_args_boolean(user, GUAC_SERIAL_CLIENT_ARGS, argv,
+                IDX_DISABLE_AUTO_RECONNECT, false);
 
     /* Parse line ending */
     char* line_ending_str = guac_user_parse_args_string(user,
