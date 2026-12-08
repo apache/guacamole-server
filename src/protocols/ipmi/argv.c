@@ -38,6 +38,26 @@
 #include <string.h>
 
 /**
+ * Returned by the handlers below when a value is accepted and should be
+ * echoed to every user as received.
+ */
+#define GUAC_IPMI_ARGV_ACCEPTED 0
+
+/**
+ * Returned by the handlers below when a value is refused. The sender is sent
+ * the current value back, so that a client waiting for the outcome of its
+ * change (such as the Guacamole webapp's pending ManagedArgument) settles on
+ * the value actually in effect.
+ */
+#define GUAC_IPMI_ARGV_REFUSED 1
+
+/**
+ * Returned by the handlers below when a value is accepted and its echo to
+ * every user was already sent in a normalized form.
+ */
+#define GUAC_IPMI_ARGV_ECHOED 2
+
+/**
  * Returns the argv value of the given boot device.
  *
  * @param device
@@ -72,9 +92,9 @@ static const char* guac_ipmi_argv_boot_device_name(
 }
 
 /**
- * Stores a new boot device override and submits a job applying it. The
- * result of the job is sent to every user as a "result" line without a
- * request id.
+ * Stores a new boot device override and submits a job applying it, or, for
+ * no override, clearing any existing one. The result of the job is sent to
+ * every user as a "result" line without a request id.
  *
  * @param user
  *     The user which changed the boot device.
@@ -83,9 +103,9 @@ static const char* guac_ipmi_argv_boot_device_name(
  *     The new value of the "boot-device" argument.
  *
  * @return
- *     Zero if the value was accepted and should be echoed as received,
- *     non-zero if it is not a boot device, could not be applied, or was
- *     already echoed.
+ *     GUAC_IPMI_ARGV_ACCEPTED, GUAC_IPMI_ARGV_REFUSED if the value is not a
+ *     boot device or could not be submitted, or GUAC_IPMI_ARGV_ECHOED if no
+ *     override was echoed as an empty value.
  */
 static int guac_ipmi_argv_set_boot_device(guac_user* user,
         const char* value) {
@@ -99,7 +119,7 @@ static int guac_ipmi_argv_set_boot_device(guac_user* user,
     if (device == GUAC_IPMI_BOOT_INVALID) {
         guac_user_log(user, GUAC_LOG_WARNING, "Ignoring unrecognized boot "
                 "device \"%s\".", value);
-        return 1;
+        return GUAC_IPMI_ARGV_REFUSED;
     }
 
     guac_ipmi_job job;
@@ -114,9 +134,8 @@ static int guac_ipmi_argv_set_boot_device(guac_user* user,
     guac_ipmi_boot_device previous = ipmi_client->boot_device;
     ipmi_client->boot_device = device;
     job.boot_persistent = ipmi_client->boot_persistent;
-    guac_ipmi_submit_result submitted = GUAC_IPMI_SUBMIT_OK;
-    if (device != GUAC_IPMI_BOOT_NONE)
-        submitted = guac_ipmi_worker_submit(ipmi_client->worker, &job);
+    guac_ipmi_submit_result submitted =
+        guac_ipmi_worker_submit(ipmi_client->worker, &job);
 
     /* A refused override keeps the previous value, and is not echoed */
     if (submitted == GUAC_IPMI_SUBMIT_BUSY
@@ -129,16 +148,17 @@ static int guac_ipmi_argv_set_boot_device(guac_user* user,
         case GUAC_IPMI_SUBMIT_BUSY:
             guac_ipmi_status_send_result(user, NULL, GUAC_IPMI_RESULT_BUSY,
                     "Another operation is already in progress; the boot "
-                    "device override was not applied.");
-            return 1;
+                    "device override was not changed.");
+            return GUAC_IPMI_ARGV_REFUSED;
 
         case GUAC_IPMI_SUBMIT_STOPPED:
             guac_ipmi_status_send_result(user, NULL, GUAC_IPMI_RESULT_ERROR,
                     "The connection is closing.");
-            return 1;
+            return GUAC_IPMI_ARGV_REFUSED;
 
         /* A worker which is not started yet applies the stored value as part
-         * of its connect-time job */
+         * of its connect-time job (where no override means leaving the BMC's
+         * boot flags alone) */
         default:
             break;
 
@@ -148,10 +168,10 @@ static int guac_ipmi_argv_set_boot_device(guac_user* user,
     if (device == GUAC_IPMI_BOOT_NONE && *value != '\0') {
         guac_client_stream_argv(user->client, user->client->socket,
                 "text/plain", GUAC_IPMI_ARGV_BOOT_DEVICE, "");
-        return 1;
+        return GUAC_IPMI_ARGV_ECHOED;
     }
 
-    return 0;
+    return GUAC_IPMI_ARGV_ACCEPTED;
 
 }
 
@@ -213,8 +233,24 @@ static int guac_ipmi_argv_parse_interval(const char* value, int* result) {
 
 }
 
-int guac_ipmi_argv_callback(guac_user* user, const char* mimetype,
-        const char* name, const char* value, void* data) {
+/**
+ * Applies a received argument value.
+ *
+ * @param user
+ *     The user which sent the value.
+ *
+ * @param name
+ *     The name of the argument.
+ *
+ * @param value
+ *     The received value.
+ *
+ * @return
+ *     GUAC_IPMI_ARGV_ACCEPTED, GUAC_IPMI_ARGV_REFUSED or
+ *     GUAC_IPMI_ARGV_ECHOED.
+ */
+static int guac_ipmi_argv_apply(guac_user* user, const char* name,
+        const char* value) {
 
     guac_client* client = user->client;
     guac_ipmi_client* ipmi_client = (guac_ipmi_client*) client->data;
@@ -229,7 +265,7 @@ int guac_ipmi_argv_callback(guac_user* user, const char* mimetype,
     if (boot_argument && ipmi_user->settings->disable_power_control) {
         guac_user_log(user, GUAC_LOG_WARNING, "Ignoring \"%s\": chassis "
                 "control is disabled for this user.", name);
-        return 1;
+        return GUAC_IPMI_ARGV_REFUSED;
     }
 
     /* Apply a new boot device override */
@@ -241,12 +277,12 @@ int guac_ipmi_argv_callback(guac_user* user, const char* mimetype,
 
         bool persistent;
         if (guac_ipmi_argv_parse_boolean(value, &persistent))
-            return 1;
+            return GUAC_IPMI_ARGV_REFUSED;
 
         pthread_mutex_lock(&ipmi_client->state_lock);
         ipmi_client->boot_persistent = persistent;
         pthread_mutex_unlock(&ipmi_client->state_lock);
-        return 0;
+        return GUAC_IPMI_ARGV_ACCEPTED;
 
     }
 
@@ -255,16 +291,16 @@ int guac_ipmi_argv_callback(guac_user* user, const char* mimetype,
 
         int interval;
         if (guac_ipmi_argv_parse_interval(value, &interval))
-            return 1;
+            return GUAC_IPMI_ARGV_REFUSED;
 
         guac_ipmi_status_set_identify(client, interval);
-        return 0;
+        return GUAC_IPMI_ARGV_ACCEPTED;
 
     }
 
     /* Skip if terminal not yet ready */
     if (terminal == NULL)
-        return 0;
+        return GUAC_IPMI_ARGV_ACCEPTED;
 
     /* Update color scheme */
     if (strcmp(name, GUAC_IPMI_ARGV_COLOR_SCHEME) == 0)
@@ -282,7 +318,79 @@ int guac_ipmi_argv_callback(guac_user* user, const char* mimetype,
                     ipmi_client->settings->resolution);
     }
 
+    return GUAC_IPMI_ARGV_ACCEPTED;
+
+}
+
+/**
+ * Formats the current value of one of the IPMI-specific arguments
+ * (boot-device, boot-device-persistent or identify-interval) as it is sent to
+ * clients.
+ *
+ * @param client
+ *     The client whose current value is wanted.
+ *
+ * @param name
+ *     The name of the argument.
+ *
+ * @param buffer
+ *     The buffer receiving the value.
+ *
+ * @param size
+ *     The size of the buffer, in bytes.
+ *
+ * @return
+ *     Zero if the value was formatted, non-zero if the argument is not one of
+ *     the IPMI-specific arguments.
+ */
+static int guac_ipmi_argv_current_value(guac_client* client, const char* name,
+        char* buffer, int size) {
+
+    guac_ipmi_client* ipmi_client = (guac_ipmi_client*) client->data;
+
+    pthread_mutex_lock(&ipmi_client->state_lock);
+    guac_ipmi_boot_device boot_device = ipmi_client->boot_device;
+    bool boot_persistent = ipmi_client->boot_persistent;
+    int identify_interval = ipmi_client->identify_interval;
+    pthread_mutex_unlock(&ipmi_client->state_lock);
+
+    /* No override is sent as an empty value */
+    if (strcmp(name, GUAC_IPMI_ARGV_BOOT_DEVICE) == 0)
+        guac_strlcpy(buffer, guac_ipmi_argv_boot_device_name(boot_device),
+                size);
+
+    /* Persistence is sent the way a Guacamole client checkbox expects it */
+    else if (strcmp(name, GUAC_IPMI_ARGV_BOOT_DEVICE_PERSISTENT) == 0)
+        guac_strlcpy(buffer, boot_persistent ? "true" : "", size);
+
+    else if (strcmp(name, GUAC_IPMI_ARGV_IDENTIFY_INTERVAL) == 0)
+        snprintf(buffer, size, "%i", identify_interval);
+
+    else
+        return 1;
+
     return 0;
+
+}
+
+int guac_ipmi_argv_callback(guac_user* user, const char* mimetype,
+        const char* name, const char* value, void* data) {
+
+    int result = guac_ipmi_argv_apply(user, name, value);
+
+    /* Tell the sender which value is actually in effect. This runs within
+     * libguac's argv end handler, on the sender's own input thread, which may
+     * write to the sender's socket like libguac's own echo does there. */
+    if (result == GUAC_IPMI_ARGV_REFUSED) {
+        char current[64];
+        if (!guac_ipmi_argv_current_value(user->client, name, current,
+                    sizeof(current)))
+            guac_user_stream_argv(user, user->socket, "text/plain", name,
+                    current);
+    }
+
+    /* Anything but an accepted value must not be echoed by libguac */
+    return result != GUAC_IPMI_ARGV_ACCEPTED;
 
 }
 
@@ -293,7 +401,11 @@ int guac_ipmi_argv_credential_callback(guac_user* user,
     guac_ipmi_client* ipmi_client = (guac_ipmi_client*) user->client->data;
     guac_ipmi_settings* settings = ipmi_client->settings;
 
-    /* Only the owner was asked */
+    /* Only the owner was asked. Note that libguac marks a
+     * GUAC_ARGV_OPTION_ONCE argument as received even when this callback
+     * refuses it, so a non-owner answering first ends the owner's prompt with
+     * the value still blank; the connection then proceeds as if the value
+     * had been left blank in the connection parameters. */
     if (!user->owner) {
         guac_user_log(user, GUAC_LOG_WARNING, "Ignoring \"%s\" from a user "
                 "other than the connection owner.", name);
@@ -348,27 +460,21 @@ void guac_ipmi_send_current_argv_batch(
     guac_client_stream_argv(client, socket, "text/plain",
             GUAC_IPMI_ARGV_FONT_SIZE, font_size);
 
-    pthread_mutex_lock(&ipmi_client->state_lock);
-    guac_ipmi_boot_device boot_device = ipmi_client->boot_device;
-    bool boot_persistent = ipmi_client->boot_persistent;
-    int identify_interval = ipmi_client->identify_interval;
-    pthread_mutex_unlock(&ipmi_client->state_lock);
+    /* Boot device persistence is announced before the boot device: the
+     * Guacamole webapp sends changed arguments in the order they were
+     * announced, so a change to both made at once then stores the new
+     * persistence before the boot device job that uses it is submitted */
+    const char* names[] = {
+        GUAC_IPMI_ARGV_BOOT_DEVICE_PERSISTENT,
+        GUAC_IPMI_ARGV_BOOT_DEVICE,
+        GUAC_IPMI_ARGV_IDENTIFY_INTERVAL
+    };
 
-    /* Send current boot device override (empty for none) */
-    guac_client_stream_argv(client, socket, "text/plain",
-            GUAC_IPMI_ARGV_BOOT_DEVICE,
-            guac_ipmi_argv_boot_device_name(boot_device));
-
-    /* Send current boot device persistence, as a Guacamole client checkbox
-     * expects it */
-    guac_client_stream_argv(client, socket, "text/plain",
-            GUAC_IPMI_ARGV_BOOT_DEVICE_PERSISTENT,
-            boot_persistent ? "true" : "");
-
-    /* Send current identify interval */
-    char interval[16];
-    snprintf(interval, sizeof(interval), "%i", identify_interval);
-    guac_client_stream_argv(client, socket, "text/plain",
-            GUAC_IPMI_ARGV_IDENTIFY_INTERVAL, interval);
+    for (int i = 0; i < (int) (sizeof(names) / sizeof(names[0])); i++) {
+        char value[64];
+        guac_ipmi_argv_current_value(client, names[i], value, sizeof(value));
+        guac_client_stream_argv(client, socket, "text/plain", names[i],
+                value);
+    }
 
 }

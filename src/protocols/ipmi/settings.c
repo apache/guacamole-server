@@ -613,14 +613,15 @@ void guac_ipmi_parse_workaround_flags(guac_user* user,
 
 }
 
-char* guac_ipmi_parse_k_g(guac_user* user, const char* raw,
+int guac_ipmi_parse_k_g(guac_user* user, const char* raw, char** key,
         int* length) {
 
+    *key = NULL;
     *length = 0;
 
     if (raw == NULL || *raw == '\0') {
         guac_user_log(user, GUAC_LOG_DEBUG, "No K_g key provided.");
-        return NULL;
+        return 0;
     }
 
     /* Hexadecimal form: "0x..." decodes to arbitrary bytes */
@@ -630,17 +631,16 @@ char* guac_ipmi_parse_k_g(guac_user* user, const char* raw,
         size_t hex_len = strlen(hex);
 
         if (hex_len == 0 || (hex_len % 2) != 0) {
-            guac_user_log(user, GUAC_LOG_WARNING, "Hexadecimal K_g key must "
-                    "have an even, non-zero number of digits; ignoring.");
-            return NULL;
+            guac_user_log(user, GUAC_LOG_ERROR, "Hexadecimal K_g key must "
+                    "have an even, non-zero number of digits.");
+            return 1;
         }
 
         int bytes = (int) (hex_len / 2);
         if (bytes > GUAC_IPMI_K_G_MAX_LENGTH) {
-            guac_user_log(user, GUAC_LOG_WARNING, "K_g key exceeds the IPMI "
-                    "maximum of %i bytes; ignoring.",
-                    GUAC_IPMI_K_G_MAX_LENGTH);
-            return NULL;
+            guac_user_log(user, GUAC_LOG_ERROR, "K_g key exceeds the IPMI "
+                    "maximum of %i bytes.", GUAC_IPMI_K_G_MAX_LENGTH);
+            return 1;
         }
 
         char* buffer = guac_mem_alloc(bytes);
@@ -648,33 +648,34 @@ char* guac_ipmi_parse_k_g(guac_user* user, const char* raw,
             char nibbles[3] = { hex[i * 2], hex[i * 2 + 1], '\0' };
             if (!isxdigit((unsigned char) nibbles[0])
                     || !isxdigit((unsigned char) nibbles[1])) {
-                guac_user_log(user, GUAC_LOG_WARNING, "K_g key contains an "
-                        "invalid hexadecimal digit; ignoring.");
+                guac_user_log(user, GUAC_LOG_ERROR, "K_g key contains an "
+                        "invalid hexadecimal digit.");
                 explicit_bzero(buffer, bytes);
                 guac_mem_free(buffer);
-                return NULL;
+                return 1;
             }
             buffer[i] = (char) strtol(nibbles, NULL, 16);
         }
 
+        *key = buffer;
         *length = bytes;
-        return buffer;
+        return 0;
 
     }
 
     /* Passphrase form: the raw bytes of the string */
     size_t raw_len = strlen(raw);
     if (raw_len > GUAC_IPMI_K_G_MAX_LENGTH) {
-        guac_user_log(user, GUAC_LOG_WARNING, "K_g key exceeds the IPMI "
-                "maximum of %i bytes; ignoring.",
-                GUAC_IPMI_K_G_MAX_LENGTH);
-        return NULL;
+        guac_user_log(user, GUAC_LOG_ERROR, "K_g key exceeds the IPMI "
+                "maximum of %i bytes.", GUAC_IPMI_K_G_MAX_LENGTH);
+        return 1;
     }
 
     char* buffer = guac_mem_alloc(raw_len);
     memcpy(buffer, raw, raw_len);
+    *key = buffer;
     *length = (int) raw_len;
-    return buffer;
+    return 0;
 
 }
 
@@ -788,10 +789,18 @@ guac_ipmi_settings* guac_ipmi_parse_args(guac_user* user,
     char* raw_k_g =
         guac_user_parse_args_string(user, GUAC_IPMI_CLIENT_ARGS, argv,
                 IDX_K_G, NULL);
-    settings->k_g = guac_ipmi_parse_k_g(user, raw_k_g, &settings->k_g_length);
+    int k_g_invalid = guac_ipmi_parse_k_g(user, raw_k_g, &settings->k_g,
+            &settings->k_g_length);
     if (raw_k_g != NULL)
         explicit_bzero(raw_k_g, strlen(raw_k_g));
     guac_mem_free(raw_k_g);
+
+    /* An invalid key refuses the connection rather than connecting without
+     * it, like an encryption policy the cipher suite cannot satisfy */
+    if (k_g_invalid) {
+        guac_ipmi_settings_free(settings);
+        return NULL;
+    }
 
     /* Read privilege level, applying the default here so the parser itself
      * stays a pure string-to-enum converter. An unrecognized value is

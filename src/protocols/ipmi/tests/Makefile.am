@@ -38,6 +38,7 @@ test_ipmi_SOURCES =                \
     control/format_status.c        \
     control/parse_request.c        \
     settings/encryption_policy.c   \
+    settings/k_g.c                 \
     settings/parse_enums.c         \
     worker/slot.c
 

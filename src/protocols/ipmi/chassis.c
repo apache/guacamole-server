@@ -208,6 +208,9 @@ static int guac_ipmi_map_boot_device(guac_ipmi_boot_device device) {
 
     switch (device) {
 
+        case GUAC_IPMI_BOOT_NONE:
+            return IPMI_SYSTEM_BOOT_OPTION_BOOT_FLAG_BOOT_DEVICE_NO_OVERRIDE;
+
         case GUAC_IPMI_BOOT_PXE:
             return IPMI_SYSTEM_BOOT_OPTION_BOOT_FLAG_BOOT_DEVICE_FORCE_PXE;
 
@@ -357,10 +360,6 @@ int guac_ipmi_chassis_power(const guac_ipmi_chassis_config* config,
 int guac_ipmi_chassis_set_boot_device(const guac_ipmi_chassis_config* config,
         guac_ipmi_boot_device device, bool persistent) {
 
-    /* A request for no override always succeeds */
-    if (device == GUAC_IPMI_BOOT_NONE)
-        return 0;
-
     /* Reject anything unrecognized before a session is even opened */
     int boot_device = guac_ipmi_map_boot_device(device);
     if (boot_device < 0) {
@@ -380,7 +379,10 @@ int guac_ipmi_chassis_set_boot_device(const guac_ipmi_chassis_config* config,
 
         /* Issue a boot flags override. All boot-flag fields other than the
          * boot device, persistence, and "valid" markers are left at their
-         * default/disabled (0) values. */
+         * default/disabled (0) values. For no override, this is the same
+         * five bytes "ipmitool chassis bootdev none" sends (valid, legacy,
+         * next boot, device "no override"), which BMCs that reject the
+         * read-modify-write of "ipmi-chassis --set-boot-flags" accept. */
         if (ipmi_cmd_set_system_boot_options_boot_flags(ctx,
                     IPMI_SYSTEM_BOOT_OPTIONS_PARAMETER_VALID_UNLOCKED,
                     IPMI_SYSTEM_BOOT_OPTION_BOOT_FLAG_BOOT_TYPE_PC_COMPATIBLE,

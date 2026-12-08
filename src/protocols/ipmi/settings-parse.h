@@ -129,29 +129,33 @@ void guac_ipmi_parse_workaround_flags(guac_user* user,
         const char* value, unsigned int* sol, unsigned int* chassis);
 
 /**
- * Parses the raw K_g argument into a newly-allocated byte buffer, returning
- * the buffer and storing its length in *length. If the value begins with "0x",
- * it is decoded as a hexadecimal byte string (allowing binary keys that may
- * contain NUL bytes); otherwise it is treated as a raw passphrase. Returns NULL
- * (with *length set to 0) if the value is NULL or invalid, including a key
- * longer than GUAC_IPMI_K_G_MAX_LENGTH bytes once decoded. A warning is logged
- * for any invalid value.
+ * Parses the raw K_g argument into a newly-allocated byte buffer. If the value
+ * begins with "0x", it is decoded as a hexadecimal byte string (allowing
+ * binary keys that may contain NUL bytes); otherwise it is treated as a raw
+ * passphrase. An invalid value, including a key longer than
+ * GUAC_IPMI_K_G_MAX_LENGTH bytes once decoded, is logged as an error and
+ * reported to the caller, which refuses the connection: connecting without
+ * the key the administrator configured would silently weaken or break
+ * authentication.
  *
  * @param user
- *     The user who provided the value, on whose behalf warnings are logged.
+ *     The user who provided the value, on whose behalf errors are logged.
  *
  * @param raw
  *     The raw K_g argument string, or NULL if unspecified.
  *
+ * @param key
+ *     Receives a newly-allocated byte buffer containing the decoded K_g key,
+ *     which must be freed by the caller, or NULL if no key was given or the
+ *     value is invalid.
+ *
  * @param length
- *     A pointer to an int which will receive the length of the returned buffer,
- *     in bytes, or 0 if NULL is returned.
+ *     Receives the length of the key, in bytes, or 0 if *key is NULL.
  *
  * @return
- *     A newly-allocated byte buffer containing the decoded K_g key, which must
- *     be freed by the caller, or NULL if the value is NULL or invalid.
+ *     Zero if the value is valid or absent, non-zero if it is invalid.
  */
-char* guac_ipmi_parse_k_g(guac_user* user, const char* raw,
+int guac_ipmi_parse_k_g(guac_user* user, const char* raw, char** key,
         int* length);
 
 #endif

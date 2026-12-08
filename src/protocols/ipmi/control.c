@@ -436,10 +436,14 @@ static void* guac_ipmi_status_broadcast_callback(guac_user* user,
  *     The null-terminated, newline-terminated status line.
  */
 static void guac_ipmi_status_broadcast(guac_client* client, char* line) {
-    guac_client_foreach_user(client, guac_ipmi_status_broadcast_callback,
-            line);
+
+    /* Pending users first: a user promoted between the two scans then gets
+     * the line twice rather than not at all */
     guac_client_foreach_pending_user(client,
             guac_ipmi_status_broadcast_callback, line);
+    guac_client_foreach_user(client, guac_ipmi_status_broadcast_callback,
+            line);
+
 }
 
 /**
@@ -465,7 +469,7 @@ static guac_ipmi_access guac_ipmi_status_user_access(
 }
 
 /**
- * Sends the current "power" and "sol" lines to the given user.
+ * Sends the current "power", "sol" and "identify" lines to the given user.
  *
  * @param user
  *     The user to send the lines to.
@@ -478,12 +482,16 @@ static void guac_ipmi_status_send_state(guac_user* user) {
     pthread_mutex_lock(&ipmi_client->state_lock);
     guac_ipmi_power_state power = ipmi_client->power_state;
     guac_ipmi_sol_state sol = ipmi_client->sol_state;
+    int identify_interval = ipmi_client->identify_interval;
     pthread_mutex_unlock(&ipmi_client->state_lock);
 
     guac_ipmi_status_send_line(user, line,
             guac_ipmi_status_format_power(line, sizeof(line), power));
     guac_ipmi_status_send_line(user, line,
             guac_ipmi_status_format_sol(line, sizeof(line), sol));
+    guac_ipmi_status_send_line(user, line,
+            guac_ipmi_status_format_identify(line, sizeof(line),
+                identify_interval));
 
 }
 
@@ -512,15 +520,6 @@ void guac_ipmi_status_open(guac_user* user) {
                 guac_ipmi_status_user_access(ipmi_user)));
 
     guac_ipmi_status_send_state(user);
-
-    guac_ipmi_client* ipmi_client = (guac_ipmi_client*) user->client->data;
-    pthread_mutex_lock(&ipmi_client->state_lock);
-    int identify_interval = ipmi_client->identify_interval;
-    pthread_mutex_unlock(&ipmi_client->state_lock);
-
-    guac_ipmi_status_send_line(user, line,
-            guac_ipmi_status_format_identify(line, sizeof(line),
-                identify_interval));
 
 }
 
@@ -989,7 +988,8 @@ static int guac_ipmi_control_blob_handler(guac_user* user, guac_stream* stream,
 
 /**
  * End handler for the inbound control pipe: frees the per-stream reassembly
- * state when the client closes the stream.
+ * state when the client closes the stream, through
+ * guac_ipmi_control_close().
  *
  * @param user
  *     The user which owns the inbound control pipe.
@@ -1001,12 +1001,38 @@ static int guac_ipmi_control_blob_handler(guac_user* user, guac_stream* stream,
  *     Zero on success.
  */
 static int guac_ipmi_control_end_handler(guac_user* user, guac_stream* stream) {
-    guac_mem_free(stream->data);
-    stream->data = NULL;
+    guac_ipmi_control_close(user);
     return 0;
 }
 
+void guac_ipmi_control_close(guac_user* user) {
+
+    guac_ipmi_user* ipmi_user = (guac_ipmi_user*) user->data;
+    guac_stream* stream = ipmi_user->control_stream;
+    if (stream == NULL)
+        return;
+
+    guac_mem_free(stream->data);
+    stream->data = NULL;
+    stream->blob_handler = NULL;
+    stream->end_handler = NULL;
+    ipmi_user->control_stream = NULL;
+
+}
+
 void guac_ipmi_control_open(guac_user* user, guac_stream* stream) {
+
+    guac_ipmi_user* ipmi_user = (guac_ipmi_user*) user->data;
+
+    /* One control pipe per user, so that its state can be freed if the user
+     * leaves without ending it */
+    if (ipmi_user->control_stream != NULL) {
+        guac_protocol_send_ack(user->socket, stream,
+                "A control pipe is already open.",
+                GUAC_PROTOCOL_STATUS_RESOURCE_CONFLICT);
+        guac_socket_flush(user->socket);
+        return;
+    }
 
     guac_ipmi_control_stream* cs =
         guac_mem_zalloc(sizeof(guac_ipmi_control_stream));
@@ -1014,6 +1040,7 @@ void guac_ipmi_control_open(guac_user* user, guac_stream* stream) {
     stream->data = cs;
     stream->blob_handler = guac_ipmi_control_blob_handler;
     stream->end_handler = guac_ipmi_control_end_handler;
+    ipmi_user->control_stream = stream;
 
     guac_protocol_send_ack(user->socket, stream, "OK",
             GUAC_PROTOCOL_STATUS_SUCCESS);

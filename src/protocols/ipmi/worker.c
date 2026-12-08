@@ -457,7 +457,9 @@ static void guac_ipmi_worker_log_outcome(guac_ipmi_worker* worker,
             break;
 
         case GUAC_IPMI_JOB_BOOT:
-            action = "a boot device override";
+            action = job->boot == GUAC_IPMI_BOOT_NONE
+                    ? "clearing the boot device override"
+                    : "a boot device override";
             break;
 
         case GUAC_IPMI_JOB_CONNECT_ACTIONS:
@@ -521,10 +523,16 @@ static void guac_ipmi_worker_send(guac_user* user,
                             ? "Power is on." : "Power is off.");
             break;
 
+        /* An interval of zero turns the LED off */
         case GUAC_IPMI_JOB_IDENTIFY:
-            guac_ipmi_status_send_result(user, job->request_id, status,
-                    ok ? "Identify LED activated."
-                       : "Unable to activate identify LED.");
+            if (job->identify_interval == 0)
+                guac_ipmi_status_send_result(user, job->request_id, status,
+                        ok ? "Identify LED turned off."
+                           : "Unable to turn off identify LED.");
+            else
+                guac_ipmi_status_send_result(user, job->request_id, status,
+                        ok ? "Identify LED activated."
+                           : "Unable to activate identify LED.");
             break;
 
         /* The download takes ownership of the text */
@@ -617,21 +625,28 @@ static void guac_ipmi_worker_deliver(guac_ipmi_worker* worker,
      * so its result goes to everyone */
     if (job->type == GUAC_IPMI_JOB_BOOT) {
         bool ok = (outcome->status == 0);
+        const char* text;
+        if (job->boot == GUAC_IPMI_BOOT_NONE)
+            text = ok ? "Boot device override cleared."
+                      : "Unable to clear boot device override.";
+        else
+            text = ok ? "Boot device override applied."
+                      : "Unable to apply boot device override.";
         guac_ipmi_status_broadcast_result(client,
-                ok ? GUAC_IPMI_RESULT_OK : GUAC_IPMI_RESULT_ERROR,
-                ok ? "Boot device override applied."
-                   : "Unable to apply boot device override.");
+                ok ? GUAC_IPMI_RESULT_OK : GUAC_IPMI_RESULT_ERROR, text);
         return;
     }
 
     if (job->requester_id[0] == '\0')
         return;
 
-    guac_client_foreach_user(client, guac_ipmi_worker_send_to_requester,
-            &delivery);
+    /* Pending users first, so that a requester promoted between the two
+     * scans is still found */
+    guac_client_foreach_pending_user(client,
+            guac_ipmi_worker_send_to_requester, &delivery);
     if (!delivery.delivered)
-        guac_client_foreach_pending_user(client,
-                guac_ipmi_worker_send_to_requester, &delivery);
+        guac_client_foreach_user(client, guac_ipmi_worker_send_to_requester,
+                &delivery);
 
 }
 

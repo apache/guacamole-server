@@ -82,6 +82,14 @@ int guac_ipmi_user_join_handler(guac_user* user, int argc, char** argv) {
                     guac_ipmi_client_thread, (void*) client, "ipmi-client")) {
             guac_client_abort(client, GUAC_PROTOCOL_STATUS_SERVER_ERROR,
                     "Unable to start IPMI client thread");
+
+            /* A failed join is never followed by the leave handler. The
+             * settings stay with the client, which frees them. */
+            if (ipmi_user->status_stream != NULL)
+                guac_user_free_stream(user, ipmi_user->status_stream);
+            pthread_mutex_destroy(&ipmi_user->lock);
+            guac_mem_free(ipmi_user);
+            user->data = NULL;
             return 1;
         }
 
@@ -126,8 +134,10 @@ int guac_ipmi_user_leave_handler(guac_user* user) {
     if (ipmi_user == NULL)
         return 0;
 
-    /* Abandon any System Event Log download still in progress */
+    /* Abandon any System Event Log download still in progress, and free the
+     * state of a control pipe left open */
     guac_ipmi_control_free_sel_download(user);
+    guac_ipmi_control_close(user);
 
     if (ipmi_user->status_stream != NULL)
         guac_user_free_stream(user, ipmi_user->status_stream);

@@ -584,4 +584,14 @@ void guac_ipmi_control_free_sel_download(guac_user* user);
  */
 void guac_ipmi_control_open(guac_user* user, guac_stream* stream);
 
+/**
+ * Frees the reassembly state of the user's inbound
+ * GUAC_IPMI_CONTROL_PIPE_NAME pipe stream, if one is open. Called when the
+ * stream ends, and when the user leaves without ending it.
+ *
+ * @param user
+ *     The user owning the control pipe.
+ */
+void guac_ipmi_control_close(guac_user* user);
+
 #endif

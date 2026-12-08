@@ -51,6 +51,14 @@ typedef struct guac_ipmi_user {
     guac_stream* sel_download;
 
     /**
+     * The inbound "ipmi-control" pipe stream currently open for this user,
+     * or NULL if none. Only one may be open at a time. Its reassembly state is
+     * freed when the stream ends, or when the user leaves without ending it.
+     * Accessed only by the user's input thread.
+     */
+    guac_stream* control_stream;
+
+    /**
      * Lock guarding sel_download and the state of the download it refers to.
      */
     pthread_mutex_t lock;

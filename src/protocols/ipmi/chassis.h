@@ -175,16 +175,17 @@ int guac_ipmi_chassis_power(const guac_ipmi_chassis_config* config,
         guac_ipmi_power_action action);
 
 /**
- * Applies a boot device override against the BMC described by the given
- * chassis configuration, affecting either the next boot only or all
+ * Applies or clears a boot device override against the BMC described by the
+ * given chassis configuration, affecting either the next boot only or all
  * subsequent boots.
  *
  * @param config
  *     The chassis configuration describing the BMC to connect to.
  *
  * @param device
- *     The boot device to force. GUAC_IPMI_BOOT_NONE is a no-op which returns
- *     success.
+ *     The boot device to force. GUAC_IPMI_BOOT_NONE clears any existing
+ *     override, by setting valid boot flags which select no override (the
+ *     same encoding as "ipmitool chassis bootdev none").
  *
  * @param persistent
  *     Whether the override should persist across boots (true) or apply only to

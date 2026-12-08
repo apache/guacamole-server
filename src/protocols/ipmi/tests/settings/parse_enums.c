@@ -37,13 +37,19 @@
 static int test_parse_warnings = 0;
 
 /**
+ * The number of messages logged at GUAC_LOG_ERROR since the last call to
+ * test_parse_begin().
+ */
+static int test_parse_errors = 0;
+
+/**
  * The client allocated by test_parse_begin().
  */
 static guac_client* test_parse_client = NULL;
 
 /**
  * guac_client_log_handler which counts warnings in test_parse_warnings and
- * otherwise discards all messages.
+ * errors in test_parse_errors, and otherwise discards all messages.
  *
  * @param client
  *     The client the message was logged for.
@@ -61,11 +67,13 @@ static void test_parse_log(guac_client* client, guac_client_log_level level,
         const char* format, va_list args) {
     if (level == GUAC_LOG_WARNING)
         test_parse_warnings++;
+    else if (level == GUAC_LOG_ERROR)
+        test_parse_errors++;
 }
 
 /**
  * Allocates a client and user whose log messages are counted by
- * test_parse_log(), and resets the warning count.
+ * test_parse_log(), and resets the warning and error counts.
  *
  * @return
  *     The allocated user, which must be freed with test_parse_end().
@@ -81,6 +89,7 @@ static guac_user* test_parse_begin(void) {
     user->client = test_parse_client;
 
     test_parse_warnings = 0;
+    test_parse_errors = 0;
     return user;
 
 }
@@ -345,21 +354,27 @@ void test_parse_enums__workaround_unknown(void) {
 }
 
 /**
- * Verifies that a blank or absent K_g yields no key and no warning.
+ * Verifies that a blank or absent K_g is valid, yields no key and logs
+ * nothing.
  */
 void test_parse_enums__k_g_empty(void) {
 
     guac_user* user = test_parse_begin();
+    char* key = (char*) 1;
     int length = -1;
 
-    CU_ASSERT_PTR_NULL(guac_ipmi_parse_k_g(user, NULL, &length));
+    CU_ASSERT_EQUAL(guac_ipmi_parse_k_g(user, NULL, &key, &length), 0);
+    CU_ASSERT_PTR_NULL(key);
     CU_ASSERT_EQUAL(length, 0);
 
+    key = (char*) 1;
     length = -1;
-    CU_ASSERT_PTR_NULL(guac_ipmi_parse_k_g(user, "", &length));
+    CU_ASSERT_EQUAL(guac_ipmi_parse_k_g(user, "", &key, &length), 0);
+    CU_ASSERT_PTR_NULL(key);
     CU_ASSERT_EQUAL(length, 0);
 
     CU_ASSERT_EQUAL(test_parse_warnings, 0);
+    CU_ASSERT_EQUAL(test_parse_errors, 0);
     test_parse_end(user);
 
 }
@@ -371,60 +386,70 @@ void test_parse_enums__k_g_empty(void) {
 void test_parse_enums__k_g_hex(void) {
 
     guac_user* user = test_parse_begin();
+    char* key;
     int length;
 
-    char* key = guac_ipmi_parse_k_g(user, "0x00aBfF10", &length);
+    CU_ASSERT_EQUAL(guac_ipmi_parse_k_g(user, "0x00aBfF10", &key, &length),
+            0);
     CU_ASSERT_PTR_NOT_NULL_FATAL(key);
     CU_ASSERT_EQUAL(length, 4);
     CU_ASSERT_EQUAL(memcmp(key, "\x00\xab\xff\x10", 4), 0);
     guac_mem_free(key);
 
-    key = guac_ipmi_parse_k_g(user, "0X01", &length);
+    CU_ASSERT_EQUAL(guac_ipmi_parse_k_g(user, "0X01", &key, &length), 0);
     CU_ASSERT_PTR_NOT_NULL_FATAL(key);
     CU_ASSERT_EQUAL(length, 1);
     CU_ASSERT_EQUAL(key[0], 0x01);
     guac_mem_free(key);
 
     /* 20 bytes, the IPMI maximum */
-    key = guac_ipmi_parse_k_g(user,
-            "0x0102030405060708090a0b0c0d0e0f1011121314", &length);
+    CU_ASSERT_EQUAL(guac_ipmi_parse_k_g(user,
+            "0x0102030405060708090a0b0c0d0e0f1011121314", &key, &length), 0);
     CU_ASSERT_PTR_NOT_NULL_FATAL(key);
     CU_ASSERT_EQUAL(length, GUAC_IPMI_K_G_MAX_LENGTH);
     CU_ASSERT_EQUAL(key[19], 0x14);
     guac_mem_free(key);
 
-    CU_ASSERT_EQUAL(test_parse_warnings, 0);
+    CU_ASSERT_EQUAL(test_parse_errors, 0);
     test_parse_end(user);
 
 }
 
 /**
+ * Asserts that the given K_g value is refused: non-zero is returned, no key
+ * is produced, and exactly one more error is logged.
+ *
+ * @param user
+ *     The user returned by test_parse_begin().
+ *
+ * @param raw
+ *     The K_g value to parse.
+ */
+static void test_parse_k_g_refused(guac_user* user, const char* raw) {
+
+    char* key = (char*) 1;
+    int length = -1;
+    int errors = test_parse_errors;
+
+    CU_ASSERT_NOT_EQUAL(guac_ipmi_parse_k_g(user, raw, &key, &length), 0);
+    CU_ASSERT_PTR_NULL(key);
+    CU_ASSERT_EQUAL(length, 0);
+    CU_ASSERT_EQUAL(test_parse_errors, errors + 1);
+
+}
+
+/**
  * Verifies that malformed hexadecimal K_g values (odd digit count, no digits,
- * a bad digit in either nibble) are refused with a warning each.
+ * a bad digit in either nibble) are refused with an error each.
  */
 void test_parse_enums__k_g_hex_invalid(void) {
 
     guac_user* user = test_parse_begin();
-    int length = -1;
 
-    CU_ASSERT_PTR_NULL(guac_ipmi_parse_k_g(user, "0x123", &length));
-    CU_ASSERT_EQUAL(length, 0);
-    CU_ASSERT_EQUAL(test_parse_warnings, 1);
-
-    length = -1;
-    CU_ASSERT_PTR_NULL(guac_ipmi_parse_k_g(user, "0x", &length));
-    CU_ASSERT_EQUAL(length, 0);
-    CU_ASSERT_EQUAL(test_parse_warnings, 2);
-
-    length = -1;
-    CU_ASSERT_PTR_NULL(guac_ipmi_parse_k_g(user, "0x01g2", &length));
-    CU_ASSERT_EQUAL(length, 0);
-    CU_ASSERT_EQUAL(test_parse_warnings, 3);
-
-    length = -1;
-    CU_ASSERT_PTR_NULL(guac_ipmi_parse_k_g(user, "0xz1", &length));
-    CU_ASSERT_EQUAL(length, 0);
-    CU_ASSERT_EQUAL(test_parse_warnings, 4);
+    test_parse_k_g_refused(user, "0x123");
+    test_parse_k_g_refused(user, "0x");
+    test_parse_k_g_refused(user, "0x01g2");
+    test_parse_k_g_refused(user, "0xz1");
 
     test_parse_end(user);
 
@@ -432,25 +457,18 @@ void test_parse_enums__k_g_hex_invalid(void) {
 
 /**
  * Verifies that K_g values longer than 20 bytes, in either hexadecimal or
- * passphrase form, are refused with a warning.
+ * passphrase form, are refused with an error.
  */
 void test_parse_enums__k_g_too_long(void) {
 
     guac_user* user = test_parse_begin();
-    int length = -1;
 
     /* 21 bytes in hexadecimal form */
-    CU_ASSERT_PTR_NULL(guac_ipmi_parse_k_g(user,
-            "0x0102030405060708090a0b0c0d0e0f101112131415", &length));
-    CU_ASSERT_EQUAL(length, 0);
-    CU_ASSERT_EQUAL(test_parse_warnings, 1);
+    test_parse_k_g_refused(user,
+            "0x0102030405060708090a0b0c0d0e0f101112131415");
 
     /* 21 bytes in passphrase form */
-    length = -1;
-    CU_ASSERT_PTR_NULL(guac_ipmi_parse_k_g(user, "abcdefghijklmnopqrstu",
-            &length));
-    CU_ASSERT_EQUAL(length, 0);
-    CU_ASSERT_EQUAL(test_parse_warnings, 2);
+    test_parse_k_g_refused(user, "abcdefghijklmnopqrstu");
 
     test_parse_end(user);
 
@@ -463,29 +481,31 @@ void test_parse_enums__k_g_too_long(void) {
 void test_parse_enums__k_g_passphrase(void) {
 
     guac_user* user = test_parse_begin();
+    char* key;
     int length;
 
-    char* key = guac_ipmi_parse_k_g(user, "secret", &length);
+    CU_ASSERT_EQUAL(guac_ipmi_parse_k_g(user, "secret", &key, &length), 0);
     CU_ASSERT_PTR_NOT_NULL_FATAL(key);
     CU_ASSERT_EQUAL(length, 6);
     CU_ASSERT_EQUAL(memcmp(key, "secret", 6), 0);
     guac_mem_free(key);
 
     /* 20 bytes, the IPMI maximum */
-    key = guac_ipmi_parse_k_g(user, "abcdefghijklmnopqrst", &length);
+    CU_ASSERT_EQUAL(guac_ipmi_parse_k_g(user, "abcdefghijklmnopqrst", &key,
+                &length), 0);
     CU_ASSERT_PTR_NOT_NULL_FATAL(key);
     CU_ASSERT_EQUAL(length, GUAC_IPMI_K_G_MAX_LENGTH);
     CU_ASSERT_EQUAL(memcmp(key, "abcdefghijklmnopqrst", 20), 0);
     guac_mem_free(key);
 
     /* A "0" not followed by "x" is a passphrase, not hexadecimal */
-    key = guac_ipmi_parse_k_g(user, "0", &length);
+    CU_ASSERT_EQUAL(guac_ipmi_parse_k_g(user, "0", &key, &length), 0);
     CU_ASSERT_PTR_NOT_NULL_FATAL(key);
     CU_ASSERT_EQUAL(length, 1);
     CU_ASSERT_EQUAL(key[0], '0');
     guac_mem_free(key);
 
-    CU_ASSERT_EQUAL(test_parse_warnings, 0);
+    CU_ASSERT_EQUAL(test_parse_errors, 0);
     test_parse_end(user);
 
 }
