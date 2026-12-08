@@ -81,6 +81,14 @@
 #define GUAC_IPMI_SETTLE_MAX_DELAY 8
 
 /**
+ * The longest delay, in seconds, between two periodic reads of the power
+ * state while the BMC does not answer, unless the status interval itself is
+ * longer. Each failed read doubles the delay, up to this value; a successful
+ * read restores the status interval.
+ */
+#define GUAC_IPMI_MAX_POLL_DELAY 300
+
+/**
  * The kinds of chassis operation performed by the worker.
  */
 typedef enum guac_ipmi_job_type {
@@ -131,7 +139,9 @@ typedef enum guac_ipmi_job_type {
     /**
      * A read of the chassis power state started by the worker itself, either
      * periodically (status-interval) or while following a power action. It
-     * is never submitted, and never makes the slot busy.
+     * is never submitted, and never makes the slot busy: a job submitted
+     * while it runs is accepted, and starts as soon as the read finishes
+     * (which may take up to the chassis timeout).
      */
     GUAC_IPMI_JOB_POLL
 
@@ -284,15 +294,102 @@ typedef struct guac_ipmi_worker_slot {
 } guac_ipmi_worker_slot;
 
 /**
+ * What a read of the power state, or a power action, tells every user about
+ * the chassis power state.
+ */
+typedef enum guac_ipmi_power_report {
+
+    /**
+     * Nothing.
+     */
+    GUAC_IPMI_POWER_REPORT_NONE,
+
+    /**
+     * A power action succeeded and its effect is now being followed
+     * ("power pending").
+     */
+    GUAC_IPMI_POWER_REPORT_PENDING,
+
+    /**
+     * The power state read is the state to announce ("power"), as no power
+     * action is being followed, or the one being followed has settled.
+     */
+    GUAC_IPMI_POWER_REPORT_STATE,
+
+    /**
+     * The power state was read while a power action is still being followed:
+     * only the fact that a read succeeded is announced ("checked").
+     */
+    GUAC_IPMI_POWER_REPORT_CHECKED
+
+} guac_ipmi_power_report;
+
+/**
+ * The schedule of the power state reads the worker makes on its own:
+ * periodic reads, and the reads following a power action. This structure is
+ * manipulated only through the guac_ipmi_schedule_*() functions, which take
+ * the current time as a parameter and perform no locking, so that the
+ * scheduling rules can be tested without threads or clocks. All times are
+ * CLOCK_MONOTONIC.
+ */
+typedef struct guac_ipmi_schedule {
+
+    /**
+     * The interval, in seconds, between periodic reads of the power state, or
+     * zero if there are none.
+     */
+    int status_interval;
+
+    /**
+     * The current delay, in seconds, between periodic reads: status_interval,
+     * or longer after failed reads (see GUAC_IPMI_MAX_POLL_DELAY).
+     */
+    int poll_delay;
+
+    /**
+     * When the next periodic read of the power state is due. Pushed back by
+     * every read.
+     */
+    struct timespec next_poll;
+
+    /**
+     * The power action whose effect is being followed by reads of the power
+     * state, or GUAC_IPMI_POWER_NONE if none is.
+     */
+    guac_ipmi_power_action settle_action;
+
+    /**
+     * Whether the power state has been read as off since settle_action was
+     * performed.
+     */
+    bool settle_seen_off;
+
+    /**
+     * When following settle_action stops.
+     */
+    struct timespec settle_deadline;
+
+    /**
+     * When the next read following settle_action is due.
+     */
+    struct timespec settle_next;
+
+    /**
+     * The delay, in seconds, before the last read following settle_action.
+     */
+    int settle_delay;
+
+} guac_ipmi_schedule;
+
+/**
  * The chassis worker: a single thread performing every chassis operation of a
  * connection, one at a time, so that no user handler ever waits on the BMC.
  */
 typedef struct guac_ipmi_worker {
 
     /**
-     * Lock guarding slot, delivering, polling, the scheduling of power state
-     * reads (next_poll and the settle_* fields), and the worker's use of
-     * client.
+     * Lock guarding slot, delivering, polling, schedule, and the worker's use
+     * of client.
      */
     pthread_mutex_t lock;
 
@@ -332,42 +429,15 @@ typedef struct guac_ipmi_worker {
 
     /**
      * Whether a GUAC_IPMI_JOB_POLL is running. Such a read leaves the slot
-     * idle, so that a job submitted meanwhile is accepted and runs next.
+     * idle, so that a job submitted meanwhile is accepted rather than refused
+     * as busy, and runs as soon as the read finishes.
      */
     bool polling;
 
     /**
-     * The interval, in seconds, between periodic reads of the power state, or
-     * zero if there are none.
+     * The schedule of the power state reads the worker makes on its own.
      */
-    int status_interval;
-
-    /**
-     * When the next periodic read of the power state is due
-     * (CLOCK_MONOTONIC). Pushed back by every read.
-     */
-    struct timespec next_poll;
-
-    /**
-     * The power action whose effect is being followed by reads of the power
-     * state, or GUAC_IPMI_POWER_NONE if none is.
-     */
-    guac_ipmi_power_action settle_action;
-
-    /**
-     * When following settle_action stops (CLOCK_MONOTONIC).
-     */
-    struct timespec settle_deadline;
-
-    /**
-     * When the next read following settle_action is due (CLOCK_MONOTONIC).
-     */
-    struct timespec settle_next;
-
-    /**
-     * The delay, in seconds, before the last read following settle_action.
-     */
-    int settle_delay;
+    guac_ipmi_schedule schedule;
 
 } guac_ipmi_worker;
 
@@ -390,8 +460,10 @@ guac_ipmi_power_state guac_ipmi_settle_expected_state(
  * Returns whether the given power state, read while following the given
  * power action, is the final state to announce. That is the case once the
  * expected state is read, or after any read for an action which has no
- * expected state. A failed read is never final for an action with an
- * expected state.
+ * expected state. A power cycle is final only once on is read after off has
+ * been seen, as many BMCs keep the power on for a moment after accepting the
+ * command. A failed read is never final for an action with an expected
+ * state.
  *
  * @param action
  *     The power action being followed.
@@ -399,11 +471,15 @@ guac_ipmi_power_state guac_ipmi_settle_expected_state(
  * @param power
  *     The power state read.
  *
+ * @param seen_off
+ *     Whether the power state has been read as off since the action,
+ *     including by this read.
+ *
  * @return
  *     true if the state read is final, false if reads should continue.
  */
 bool guac_ipmi_settle_reached(guac_ipmi_power_action action,
-        guac_ipmi_power_state power);
+        guac_ipmi_power_state power, bool seen_off);
 
 /**
  * Returns how long the given power action is followed by reads of the power
@@ -441,6 +517,74 @@ int guac_ipmi_settle_first_delay(guac_ipmi_power_action action);
  *     The next delay, in seconds.
  */
 int guac_ipmi_settle_next_delay(int delay);
+
+/**
+ * Initializes the given schedule: nothing is being followed, and the first
+ * periodic read is due one status interval from now.
+ *
+ * @param schedule
+ *     The schedule to initialize.
+ *
+ * @param status_interval
+ *     The interval, in seconds, between periodic reads, or zero for none.
+ *
+ * @param now
+ *     The current time.
+ */
+void guac_ipmi_schedule_init(guac_ipmi_schedule* schedule,
+        int status_interval, const struct timespec* now);
+
+/**
+ * Returns when the next read of the power state is due: the next read
+ * following a power action if one is being followed, or else the next
+ * periodic read, if there are periodic reads.
+ *
+ * @param schedule
+ *     The schedule to check.
+ *
+ * @param due
+ *     Receives the time the next read is due, if any.
+ *
+ * @return
+ *     true if a read is scheduled, false otherwise.
+ */
+bool guac_ipmi_schedule_due(const guac_ipmi_schedule* schedule,
+        struct timespec* due);
+
+/**
+ * Updates the given schedule after a job, and returns what the job tells
+ * every user about the power state. A successful power action starts
+ * following its effect. A read made while an action is followed ends it once
+ * guac_ipmi_settle_reached() is satisfied or the time allowed has run out,
+ * and is otherwise announced only as a successful read, so that a passing
+ * state is never announced as the final one. Every read pushes the next
+ * periodic read back by the current poll delay, which doubles after each
+ * failed read (up to GUAC_IPMI_MAX_POLL_DELAY, or the status interval if
+ * longer) and returns to the status interval after a successful one.
+ *
+ * @param schedule
+ *     The schedule to update.
+ *
+ * @param now
+ *     The time the job finished.
+ *
+ * @param action
+ *     The power action the job performed successfully, or
+ *     GUAC_IPMI_POWER_NONE.
+ *
+ * @param power_read
+ *     Whether the job read the power state.
+ *
+ * @param power
+ *     The power state read, if power_read is true
+ *     (GUAC_IPMI_POWER_STATE_UNKNOWN if the read failed).
+ *
+ * @return
+ *     What to announce to every user.
+ */
+guac_ipmi_power_report guac_ipmi_schedule_update(guac_ipmi_schedule* schedule,
+        const struct timespec* now, guac_ipmi_power_action action,
+        bool power_read, guac_ipmi_power_state power);
 
 /**
  * Submits a job to the given slot, without locking. The checks are applied in

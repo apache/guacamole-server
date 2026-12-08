@@ -41,36 +41,6 @@
 #define GUAC_IPMI_WORKER_STATUS_LENGTH 128
 
 /**
- * What a job tells every user about the chassis power state.
- */
-typedef enum guac_ipmi_power_report {
-
-    /**
-     * Nothing.
-     */
-    GUAC_IPMI_POWER_REPORT_NONE,
-
-    /**
-     * A power action succeeded and its effect is now being followed
-     * ("power pending").
-     */
-    GUAC_IPMI_POWER_REPORT_PENDING,
-
-    /**
-     * The power state read is the state to announce ("power"), as no power
-     * action is being followed, or the one being followed has settled.
-     */
-    GUAC_IPMI_POWER_REPORT_STATE,
-
-    /**
-     * The power state was read while a power action is still being followed:
-     * only the fact that a read succeeded is announced ("checked").
-     */
-    GUAC_IPMI_POWER_REPORT_CHECKED
-
-} guac_ipmi_power_report;
-
-/**
  * The outcome of a job performed by the worker.
  */
 typedef struct guac_ipmi_job_outcome {
@@ -105,9 +75,15 @@ typedef struct guac_ipmi_job_outcome {
 
     /**
      * What is announced to every user about the power state, decided by
-     * guac_ipmi_worker_track() once the job has been performed.
+     * guac_ipmi_schedule_update() once the job has been performed.
      */
     guac_ipmi_power_report report;
+
+    /**
+     * Whether a power action is still being followed once the job has been
+     * performed.
+     */
+    bool settling;
 
     /**
      * The System Event Log text read by a successful GUAC_IPMI_JOB_SEL, or
@@ -220,7 +196,12 @@ guac_ipmi_power_state guac_ipmi_settle_expected_state(
 }
 
 bool guac_ipmi_settle_reached(guac_ipmi_power_action action,
-        guac_ipmi_power_state power) {
+        guac_ipmi_power_state power, bool seen_off) {
+
+    /* An "on" read before the power has dropped comes from before the cycle
+     * took effect */
+    if (action == GUAC_IPMI_POWER_CYCLE)
+        return power == GUAC_IPMI_POWER_STATE_ON && seen_off;
 
     guac_ipmi_power_state expected = guac_ipmi_settle_expected_state(action);
     return expected == GUAC_IPMI_POWER_STATE_UNKNOWN || power == expected;
@@ -259,6 +240,134 @@ int guac_ipmi_settle_next_delay(int delay) {
         return GUAC_IPMI_SETTLE_MAX_DELAY;
 
     return delay * 2;
+
+}
+
+/**
+ * Returns the given CLOCK_MONOTONIC time advanced by the given number of
+ * seconds.
+ *
+ * @param time
+ *     The time to advance.
+ *
+ * @param seconds
+ *     The number of seconds to add.
+ *
+ * @return
+ *     The advanced time.
+ */
+static struct timespec guac_ipmi_worker_after(struct timespec time,
+        int seconds) {
+    time.tv_sec += seconds;
+    return time;
+}
+
+/**
+ * Returns whether the first of the given times is earlier than the second.
+ *
+ * @param a
+ *     The first time.
+ *
+ * @param b
+ *     The second time.
+ *
+ * @return
+ *     true if a is earlier than b, false otherwise.
+ */
+static bool guac_ipmi_worker_before(const struct timespec* a,
+        const struct timespec* b) {
+    return a->tv_sec < b->tv_sec
+        || (a->tv_sec == b->tv_sec && a->tv_nsec < b->tv_nsec);
+}
+
+void guac_ipmi_schedule_init(guac_ipmi_schedule* schedule,
+        int status_interval, const struct timespec* now) {
+
+    memset(schedule, 0, sizeof(*schedule));
+    schedule->status_interval = status_interval;
+    schedule->poll_delay = status_interval;
+    schedule->next_poll = guac_ipmi_worker_after(*now, status_interval);
+    schedule->settle_action = GUAC_IPMI_POWER_NONE;
+
+}
+
+bool guac_ipmi_schedule_due(const guac_ipmi_schedule* schedule,
+        struct timespec* due) {
+
+    if (schedule->settle_action != GUAC_IPMI_POWER_NONE) {
+        *due = schedule->settle_next;
+        return true;
+    }
+
+    if (schedule->status_interval > 0) {
+        *due = schedule->next_poll;
+        return true;
+    }
+
+    return false;
+
+}
+
+guac_ipmi_power_report guac_ipmi_schedule_update(guac_ipmi_schedule* schedule,
+        const struct timespec* now, guac_ipmi_power_action action,
+        bool power_read, guac_ipmi_power_state power) {
+
+    /* A new power action replaces any action being followed */
+    if (action != GUAC_IPMI_POWER_NONE) {
+        schedule->settle_action = action;
+        schedule->settle_seen_off = false;
+        schedule->settle_deadline = guac_ipmi_worker_after(*now,
+                guac_ipmi_settle_window(action));
+        schedule->settle_delay = guac_ipmi_settle_first_delay(action);
+        schedule->settle_next = guac_ipmi_worker_after(*now,
+                schedule->settle_delay);
+        return GUAC_IPMI_POWER_REPORT_PENDING;
+    }
+
+    if (!power_read)
+        return GUAC_IPMI_POWER_REPORT_NONE;
+
+    /* Periodic reads back off while the BMC does not answer, so that a dead
+     * BMC is not kept busy (and teardown rarely finds a read in progress) */
+    if (power == GUAC_IPMI_POWER_STATE_UNKNOWN) {
+        int limit = GUAC_IPMI_MAX_POLL_DELAY;
+        if (schedule->status_interval > limit)
+            limit = schedule->status_interval;
+        schedule->poll_delay = schedule->poll_delay > limit / 2
+                ? limit : schedule->poll_delay * 2;
+    }
+    else
+        schedule->poll_delay = schedule->status_interval;
+
+    schedule->next_poll = guac_ipmi_worker_after(*now, schedule->poll_delay);
+
+    action = schedule->settle_action;
+    if (action == GUAC_IPMI_POWER_NONE)
+        return GUAC_IPMI_POWER_REPORT_STATE;
+
+    if (power == GUAC_IPMI_POWER_STATE_OFF)
+        schedule->settle_seen_off = true;
+
+    /* Announce what was read once the action has settled or the time allowed
+     * has run out */
+    if (guac_ipmi_settle_reached(action, power, schedule->settle_seen_off)
+            || !guac_ipmi_worker_before(now, &schedule->settle_deadline)) {
+        schedule->settle_action = GUAC_IPMI_POWER_NONE;
+        return GUAC_IPMI_POWER_REPORT_STATE;
+    }
+
+    /* Read again later, no later than the deadline, so that the last read
+     * happens when the time allowed runs out */
+    schedule->settle_delay = guac_ipmi_settle_next_delay(
+            schedule->settle_delay);
+    schedule->settle_next = guac_ipmi_worker_after(*now,
+            schedule->settle_delay);
+    if (guac_ipmi_worker_before(&schedule->settle_deadline,
+                &schedule->settle_next))
+        schedule->settle_next = schedule->settle_deadline;
+
+    return power != GUAC_IPMI_POWER_STATE_UNKNOWN
+        ? GUAC_IPMI_POWER_REPORT_CHECKED : GUAC_IPMI_POWER_REPORT_NONE;
 
 }
 
@@ -418,13 +527,16 @@ static void guac_ipmi_worker_run(guac_ipmi_worker* worker,
     outcome->power = GUAC_IPMI_POWER_STATE_UNKNOWN;
     outcome->settle_action = GUAC_IPMI_POWER_NONE;
     outcome->report = GUAC_IPMI_POWER_REPORT_NONE;
+    outcome->settling = false;
     outcome->sel_text = NULL;
     outcome->sel_length = 0;
     outcome->sel_entries = 0;
 
-    guac_ipmi_worker_logf(worker, GUAC_LOG_DEBUG, "Running chassis job "
-            "\"%s\" requested by \"%s\".", guac_ipmi_job_name(job->type),
-            job->requester_name);
+    /* The periodic reads would flood the log */
+    if (job->type != GUAC_IPMI_JOB_POLL)
+        guac_ipmi_worker_logf(worker, GUAC_LOG_DEBUG, "Running chassis job "
+                "\"%s\" requested by \"%s\".",
+                guac_ipmi_job_name(job->type), job->requester_name);
 
     switch (job->type) {
 
@@ -589,11 +701,16 @@ static void guac_ipmi_worker_send(guac_user* user,
                     ok ? "Command sent." : "Command failed.");
             break;
 
+        /* While a power action settles, the state read may be one the
+         * chassis is only passing through */
         case GUAC_IPMI_JOB_STATUS:
             if (outcome->power == GUAC_IPMI_POWER_STATE_UNKNOWN)
                 guac_ipmi_status_send_result(user, job->request_id,
                         GUAC_IPMI_RESULT_ERROR,
                         "Unable to read the power state.");
+            else if (outcome->settling)
+                guac_ipmi_status_send_result(user, job->request_id,
+                        GUAC_IPMI_RESULT_OK, "Power action in progress.");
             else
                 guac_ipmi_status_send_result(user, job->request_id,
                         GUAC_IPMI_RESULT_OK,
@@ -771,43 +888,6 @@ static void guac_ipmi_worker_free_config(guac_ipmi_chassis_config* config) {
 }
 
 /**
- * Returns the given CLOCK_MONOTONIC time advanced by the given number of
- * seconds.
- *
- * @param time
- *     The time to advance.
- *
- * @param seconds
- *     The number of seconds to add.
- *
- * @return
- *     The advanced time.
- */
-static struct timespec guac_ipmi_worker_after(struct timespec time,
-        int seconds) {
-    time.tv_sec += seconds;
-    return time;
-}
-
-/**
- * Returns whether the first of the given times is earlier than the second.
- *
- * @param a
- *     The first time.
- *
- * @param b
- *     The second time.
- *
- * @return
- *     true if a is earlier than b, false otherwise.
- */
-static bool guac_ipmi_worker_before(const struct timespec* a,
-        const struct timespec* b) {
-    return a->tv_sec < b->tv_sec
-        || (a->tv_sec == b->tv_sec && a->tv_nsec < b->tv_nsec);
-}
-
-/**
  * Waits for the next job: a job submitted to the slot, which always comes
  * first, or else a read of the power state the worker starts itself once it
  * is due, either while following a power action or periodically. Must be
@@ -837,17 +917,8 @@ static bool guac_ipmi_worker_wait(guac_ipmi_worker* worker,
 
         /* Find when the next read of the power state is due, if any */
         struct timespec due;
-        bool scheduled = false;
-        if (worker->slot.state == GUAC_IPMI_WORKER_READY) {
-            if (worker->settle_action != GUAC_IPMI_POWER_NONE) {
-                due = worker->settle_next;
-                scheduled = true;
-            }
-            else if (worker->status_interval > 0) {
-                due = worker->next_poll;
-                scheduled = true;
-            }
-        }
+        bool scheduled = worker->slot.state == GUAC_IPMI_WORKER_READY
+                && guac_ipmi_schedule_due(&worker->schedule, &due);
 
         if (!scheduled) {
             pthread_cond_wait(&worker->cond, &worker->lock);
@@ -858,7 +929,8 @@ static bool guac_ipmi_worker_wait(guac_ipmi_worker* worker,
         clock_gettime(CLOCK_MONOTONIC, &now);
 
         /* The read leaves the slot idle, so that a job submitted meanwhile is
-         * accepted rather than refused as busy, and runs right after */
+         * accepted rather than refused as busy, and runs as soon as the read
+         * finishes */
         if (!guac_ipmi_worker_before(&now, &due)) {
             memset(job, 0, sizeof(*job));
             job->type = GUAC_IPMI_JOB_POLL;
@@ -873,19 +945,16 @@ static bool guac_ipmi_worker_wait(guac_ipmi_worker* worker,
 }
 
 /**
- * Updates the scheduling of power state reads after the given job, and
- * decides what the job tells every user about the power state
- * (outcome->report). A successful power action starts following its effect;
- * a read made meanwhile ends it once the expected state is read or the time
- * allowed has run out, and is otherwise announced only as a successful read,
- * so that a passing state (such as off during a power cycle) is never
- * announced as the final one. Must be called with the worker's lock held.
+ * Updates the worker's schedule of power state reads after the given job,
+ * deciding what the job tells every user about the power state
+ * (outcome->report) and whether a power action is still being followed
+ * (outcome->settling). Must be called with the worker's lock held.
  *
  * @param worker
  *     The worker which performed the job.
  *
  * @param outcome
- *     The outcome of the job, whose report field is set.
+ *     The outcome of the job.
  */
 static void guac_ipmi_worker_track(guac_ipmi_worker* worker,
         guac_ipmi_job_outcome* outcome) {
@@ -893,45 +962,10 @@ static void guac_ipmi_worker_track(guac_ipmi_worker* worker,
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
 
-    guac_ipmi_power_action action = outcome->settle_action;
-    if (action != GUAC_IPMI_POWER_NONE) {
-        worker->settle_action = action;
-        worker->settle_deadline = guac_ipmi_worker_after(now,
-                guac_ipmi_settle_window(action));
-        worker->settle_delay = guac_ipmi_settle_first_delay(action);
-        worker->settle_next = guac_ipmi_worker_after(now,
-                worker->settle_delay);
-        worker->next_poll = guac_ipmi_worker_after(now,
-                worker->status_interval);
-        outcome->report = GUAC_IPMI_POWER_REPORT_PENDING;
-        return;
-    }
-
-    if (!outcome->power_read)
-        return;
-
-    worker->next_poll = guac_ipmi_worker_after(now, worker->status_interval);
-
-    /* Announce what was read once nothing is being followed any more */
-    action = worker->settle_action;
-    if (action == GUAC_IPMI_POWER_NONE
-            || guac_ipmi_settle_reached(action, outcome->power)
-            || !guac_ipmi_worker_before(&now, &worker->settle_deadline)) {
-        worker->settle_action = GUAC_IPMI_POWER_NONE;
-        outcome->report = GUAC_IPMI_POWER_REPORT_STATE;
-        return;
-    }
-
-    /* Read again later, no later than the deadline, so that the last read
-     * happens when the time allowed runs out */
-    worker->settle_delay = guac_ipmi_settle_next_delay(worker->settle_delay);
-    worker->settle_next = guac_ipmi_worker_after(now, worker->settle_delay);
-    if (guac_ipmi_worker_before(&worker->settle_deadline,
-                &worker->settle_next))
-        worker->settle_next = worker->settle_deadline;
-
-    if (outcome->power != GUAC_IPMI_POWER_STATE_UNKNOWN)
-        outcome->report = GUAC_IPMI_POWER_REPORT_CHECKED;
+    outcome->report = guac_ipmi_schedule_update(&worker->schedule, &now,
+            outcome->settle_action, outcome->power_read, outcome->power);
+    outcome->settling =
+        (worker->schedule.settle_action != GUAC_IPMI_POWER_NONE);
 
 }
 
@@ -1007,7 +1041,7 @@ guac_ipmi_worker* guac_ipmi_worker_create(guac_client* client) {
     worker->slot.state = GUAC_IPMI_WORKER_NOT_READY;
     worker->slot.pending.type = GUAC_IPMI_JOB_NONE;
     worker->slot.running = GUAC_IPMI_JOB_NONE;
-    worker->settle_action = GUAC_IPMI_POWER_NONE;
+    worker->schedule.settle_action = GUAC_IPMI_POWER_NONE;
     worker->client = client;
 
     if (guac_thread_create(&worker->thread, guac_ipmi_worker_thread,
@@ -1056,9 +1090,10 @@ void guac_ipmi_worker_start(guac_ipmi_worker* worker,
 
     /* The first periodic read comes one interval after the start, unless a
      * job reads the power state earlier */
-    worker->status_interval = settings->status_interval;
-    clock_gettime(CLOCK_MONOTONIC, &worker->next_poll);
-    worker->next_poll.tv_sec += worker->status_interval;
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    guac_ipmi_schedule_init(&worker->schedule, settings->status_interval,
+            &now);
 
     if (first_job != NULL)
         worker->slot.pending = *first_job;

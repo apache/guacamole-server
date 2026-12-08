@@ -42,6 +42,7 @@ test_ipmi_SOURCES =                \
     settings/k_g.c                 \
     settings/parse_enums.c         \
     settings/status_interval.c     \
+    worker/schedule.c              \
     worker/settle.c                \
     worker/slot.c
 

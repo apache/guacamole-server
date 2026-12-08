@@ -41,16 +41,19 @@ void test_settle__expected_state(void) {
 }
 
 /**
- * Verifies that a power cycle settles only on "on": the "off" it passes
- * through, and a failed read, are not final.
+ * Verifies that a power cycle settles only on "on" read after "off" has been
+ * seen: an "on" read before the power drops, the "off" it passes through,
+ * and a failed read, are not final.
  */
 void test_settle__power_cycle(void) {
     CU_ASSERT_FALSE(guac_ipmi_settle_reached(GUAC_IPMI_POWER_CYCLE,
-                GUAC_IPMI_POWER_STATE_OFF));
+                GUAC_IPMI_POWER_STATE_ON, false));
     CU_ASSERT_FALSE(guac_ipmi_settle_reached(GUAC_IPMI_POWER_CYCLE,
-                GUAC_IPMI_POWER_STATE_UNKNOWN));
+                GUAC_IPMI_POWER_STATE_OFF, true));
+    CU_ASSERT_FALSE(guac_ipmi_settle_reached(GUAC_IPMI_POWER_CYCLE,
+                GUAC_IPMI_POWER_STATE_UNKNOWN, true));
     CU_ASSERT_TRUE(guac_ipmi_settle_reached(GUAC_IPMI_POWER_CYCLE,
-                GUAC_IPMI_POWER_STATE_ON));
+                GUAC_IPMI_POWER_STATE_ON, true));
 }
 
 /**
@@ -60,22 +63,22 @@ void test_settle__power_cycle(void) {
 void test_settle__reached(void) {
 
     CU_ASSERT_TRUE(guac_ipmi_settle_reached(GUAC_IPMI_POWER_OFF,
-                GUAC_IPMI_POWER_STATE_OFF));
+                GUAC_IPMI_POWER_STATE_OFF, false));
     CU_ASSERT_FALSE(guac_ipmi_settle_reached(GUAC_IPMI_POWER_OFF,
-                GUAC_IPMI_POWER_STATE_ON));
+                GUAC_IPMI_POWER_STATE_ON, false));
     CU_ASSERT_TRUE(guac_ipmi_settle_reached(GUAC_IPMI_POWER_SOFT_SHUTDOWN,
-                GUAC_IPMI_POWER_STATE_OFF));
+                GUAC_IPMI_POWER_STATE_OFF, false));
     CU_ASSERT_FALSE(guac_ipmi_settle_reached(GUAC_IPMI_POWER_SOFT_SHUTDOWN,
-                GUAC_IPMI_POWER_STATE_ON));
+                GUAC_IPMI_POWER_STATE_ON, false));
 
     CU_ASSERT_TRUE(guac_ipmi_settle_reached(GUAC_IPMI_POWER_ON,
-                GUAC_IPMI_POWER_STATE_ON));
+                GUAC_IPMI_POWER_STATE_ON, false));
     CU_ASSERT_FALSE(guac_ipmi_settle_reached(GUAC_IPMI_POWER_ON,
-                GUAC_IPMI_POWER_STATE_OFF));
+                GUAC_IPMI_POWER_STATE_OFF, false));
     CU_ASSERT_TRUE(guac_ipmi_settle_reached(GUAC_IPMI_POWER_RESET,
-                GUAC_IPMI_POWER_STATE_ON));
+                GUAC_IPMI_POWER_STATE_ON, false));
     CU_ASSERT_FALSE(guac_ipmi_settle_reached(GUAC_IPMI_POWER_RESET,
-                GUAC_IPMI_POWER_STATE_UNKNOWN));
+                GUAC_IPMI_POWER_STATE_UNKNOWN, false));
 
 }
 
@@ -87,10 +90,10 @@ void test_settle__diagnostic_interrupt(void) {
 
     CU_ASSERT_TRUE(guac_ipmi_settle_reached(
                 GUAC_IPMI_POWER_DIAGNOSTIC_INTERRUPT,
-                GUAC_IPMI_POWER_STATE_ON));
+                GUAC_IPMI_POWER_STATE_ON, false));
     CU_ASSERT_TRUE(guac_ipmi_settle_reached(
                 GUAC_IPMI_POWER_DIAGNOSTIC_INTERRUPT,
-                GUAC_IPMI_POWER_STATE_UNKNOWN));
+                GUAC_IPMI_POWER_STATE_UNKNOWN, false));
 
     CU_ASSERT_EQUAL(guac_ipmi_settle_first_delay(
                 GUAC_IPMI_POWER_DIAGNOSTIC_INTERRUPT), 2);
