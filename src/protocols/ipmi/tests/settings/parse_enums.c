@@ -167,8 +167,8 @@ void test_parse_enums__power_action(void) {
 }
 
 /**
- * Verifies boot device parsing, including aliases, case-insensitivity and the
- * rejection of unrecognized values.
+ * Verifies boot device parsing, including case-insensitivity and the
+ * rejection of unrecognized values and former aliases.
  */
 void test_parse_enums__boot_device(void) {
 
@@ -180,16 +180,20 @@ void test_parse_enums__boot_device(void) {
             GUAC_IPMI_BOOT_PXE);
     CU_ASSERT_EQUAL(guac_ipmi_parse_boot_device("disk"),
             GUAC_IPMI_BOOT_DISK);
-    CU_ASSERT_EQUAL(guac_ipmi_parse_boot_device("hd"),
-            GUAC_IPMI_BOOT_DISK);
     CU_ASSERT_EQUAL(guac_ipmi_parse_boot_device("cdrom"),
             GUAC_IPMI_BOOT_CDROM);
-    CU_ASSERT_EQUAL(guac_ipmi_parse_boot_device("Cd"),
+    CU_ASSERT_EQUAL(guac_ipmi_parse_boot_device("CDROM"),
             GUAC_IPMI_BOOT_CDROM);
     CU_ASSERT_EQUAL(guac_ipmi_parse_boot_device("bios"),
             GUAC_IPMI_BOOT_BIOS);
+
+    /* Each device has exactly one name */
+    CU_ASSERT_EQUAL(guac_ipmi_parse_boot_device("hd"),
+            GUAC_IPMI_BOOT_INVALID);
+    CU_ASSERT_EQUAL(guac_ipmi_parse_boot_device("cd"),
+            GUAC_IPMI_BOOT_INVALID);
     CU_ASSERT_EQUAL(guac_ipmi_parse_boot_device("setup"),
-            GUAC_IPMI_BOOT_BIOS);
+            GUAC_IPMI_BOOT_INVALID);
 
     CU_ASSERT_EQUAL(guac_ipmi_parse_boot_device(NULL),
             GUAC_IPMI_BOOT_INVALID);

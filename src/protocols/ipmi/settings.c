@@ -452,13 +452,13 @@ guac_ipmi_boot_device guac_ipmi_parse_boot_device(
     if (strcasecmp(value, "pxe") == 0)
         return GUAC_IPMI_BOOT_PXE;
 
-    if (strcasecmp(value, "disk") == 0 || strcasecmp(value, "hd") == 0)
+    if (strcasecmp(value, "disk") == 0)
         return GUAC_IPMI_BOOT_DISK;
 
-    if (strcasecmp(value, "cdrom") == 0 || strcasecmp(value, "cd") == 0)
+    if (strcasecmp(value, "cdrom") == 0)
         return GUAC_IPMI_BOOT_CDROM;
 
-    if (strcasecmp(value, "bios") == 0 || strcasecmp(value, "setup") == 0)
+    if (strcasecmp(value, "bios") == 0)
         return GUAC_IPMI_BOOT_BIOS;
 
     return GUAC_IPMI_BOOT_INVALID;
