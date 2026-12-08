@@ -103,6 +103,23 @@
 #define GUAC_IPMI_MAX_IDENTIFY_INTERVAL 255
 
 /**
+ * The default interval, in seconds, at which the chassis power state is read
+ * while no chassis operation is running.
+ */
+#define GUAC_IPMI_DEFAULT_STATUS_INTERVAL 30
+
+/**
+ * The shortest accepted non-zero status interval, in seconds. Each read opens
+ * a management session with the BMC, which should not be done every second.
+ */
+#define GUAC_IPMI_MIN_STATUS_INTERVAL 5
+
+/**
+ * The longest accepted status interval, in seconds.
+ */
+#define GUAC_IPMI_MAX_STATUS_INTERVAL 3600
+
+/**
  * The filename to use for the typescript, if not specified.
  */
 #define GUAC_IPMI_DEFAULT_TYPESCRIPT_NAME "typescript"
@@ -329,6 +346,15 @@ typedef struct guac_ipmi_settings {
      * GUAC_IPMI_MAX_IDENTIFY_INTERVAL.
      */
     int identify_interval;
+
+    /**
+     * The interval, in seconds, at which the chassis power state is read
+     * while no chassis operation is running, or zero if it is read only when
+     * the connection is established, after power actions, and on request.
+     * Always zero or between GUAC_IPMI_MIN_STATUS_INTERVAL and
+     * GUAC_IPMI_MAX_STATUS_INTERVAL.
+     */
+    int status_interval;
 
     /**
      * The username to authenticate with, if any. NULL if unspecified (the BMC

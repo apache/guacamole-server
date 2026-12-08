@@ -108,6 +108,65 @@ void test_format_status__identify(void) {
 }
 
 /**
+ * Verifies the "power pending" line of every power action, and that an action
+ * without a name is announced as an unknown power state.
+ */
+void test_format_status__power_pending(void) {
+
+    char line[GUAC_IPMI_STATUS_LINE_LENGTH];
+
+    guac_ipmi_status_format_power_pending(line, sizeof(line),
+            GUAC_IPMI_POWER_ON);
+    CU_ASSERT_STRING_EQUAL(line, "power pending power-on\n");
+
+    guac_ipmi_status_format_power_pending(line, sizeof(line),
+            GUAC_IPMI_POWER_OFF);
+    CU_ASSERT_STRING_EQUAL(line, "power pending power-off\n");
+
+    guac_ipmi_status_format_power_pending(line, sizeof(line),
+            GUAC_IPMI_POWER_CYCLE);
+    CU_ASSERT_STRING_EQUAL(line, "power pending power-cycle\n");
+
+    guac_ipmi_status_format_power_pending(line, sizeof(line),
+            GUAC_IPMI_POWER_RESET);
+    CU_ASSERT_STRING_EQUAL(line, "power pending hard-reset\n");
+
+    guac_ipmi_status_format_power_pending(line, sizeof(line),
+            GUAC_IPMI_POWER_SOFT_SHUTDOWN);
+    CU_ASSERT_STRING_EQUAL(line, "power pending soft-shutdown\n");
+
+    guac_ipmi_status_format_power_pending(line, sizeof(line),
+            GUAC_IPMI_POWER_DIAGNOSTIC_INTERRUPT);
+    CU_ASSERT_STRING_EQUAL(line, "power pending diagnostic-interrupt\n");
+
+    guac_ipmi_status_format_power_pending(line, sizeof(line),
+            GUAC_IPMI_POWER_NONE);
+    CU_ASSERT_STRING_EQUAL(line, "power unknown\n");
+
+}
+
+/**
+ * Verifies the "checked" and "status-interval" lines.
+ */
+void test_format_status__checked(void) {
+
+    char line[GUAC_IPMI_STATUS_LINE_LENGTH];
+
+    guac_ipmi_status_format_checked(line, sizeof(line), 0);
+    CU_ASSERT_STRING_EQUAL(line, "checked 0\n");
+
+    guac_ipmi_status_format_checked(line, sizeof(line), 42);
+    CU_ASSERT_STRING_EQUAL(line, "checked 42\n");
+
+    guac_ipmi_status_format_status_interval(line, sizeof(line), 30);
+    CU_ASSERT_STRING_EQUAL(line, "status-interval 30\n");
+
+    guac_ipmi_status_format_status_interval(line, sizeof(line), 0);
+    CU_ASSERT_STRING_EQUAL(line, "status-interval 0\n");
+
+}
+
+/**
  * Verifies "result" lines of every status, with and without an id and text.
  */
 void test_format_status__result(void) {

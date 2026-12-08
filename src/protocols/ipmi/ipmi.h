@@ -32,6 +32,7 @@
 
 #include <pthread.h>
 #include <stdbool.h>
+#include <time.h>
 
 /**
  * IPMI-specific client data.
@@ -69,6 +70,32 @@ typedef struct guac_ipmi_client {
     guac_ipmi_power_state power_state;
 
     /**
+     * The power action whose effect is being followed, announced on the
+     * status pipe as "power pending" in place of power_state, or
+     * GUAC_IPMI_POWER_NONE. Guarded by state_lock.
+     */
+    guac_ipmi_power_action power_pending;
+
+    /**
+     * Whether the power state has been read successfully at least once, in
+     * which case power_checked_at is valid. Guarded by state_lock.
+     */
+    bool power_checked;
+
+    /**
+     * When the power state was last read successfully (CLOCK_MONOTONIC).
+     * Guarded by state_lock.
+     */
+    struct timespec power_checked_at;
+
+    /**
+     * The interval, in seconds, between periodic reads of the power state, as
+     * given by the owner's "status-interval" parameter, or zero if there are
+     * none. Announced to every user. Guarded by state_lock.
+     */
+    int status_interval;
+
+    /**
      * The current boot device override, as set through the "boot-device"
      * argument. It is applied by the connect-time chassis job and again
      * whenever it changes. Guarded by state_lock.
@@ -95,7 +122,9 @@ typedef struct guac_ipmi_client {
     bool stopping;
 
     /**
-     * Mutex guarding stopping, power_state, the values set through argv
+     * Mutex guarding stopping, the power state (power_state, power_pending,
+     * power_checked and power_checked_at), status_interval, the values set
+     * through argv
      * (boot_device, boot_persistent and identify_interval), and the SOL
      * connection state
      * (console_ctx, console_fd and sol_state), which the client thread

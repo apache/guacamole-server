@@ -51,12 +51,20 @@
  *
  *     version 1                       (always first)
  *     access control|read-only|no-power
+ *     status-interval <seconds>
  *     power on|off|unknown
+ *     power pending <action>
+ *     checked <age>
  *     sol connected|connecting|disconnected
  *     identify <seconds>
  *     result <id|-> ok|busy|denied|error <text>
  *
- * The server never waits for acknowledgements of this stream.
+ * "power" is sent only when it changes; "power pending" names the power
+ * action whose effect is being followed. "checked" is sent after each
+ * successful read of the power state, with the number of seconds since that
+ * read (0, except for a joining user). "status-interval" is the number of
+ * seconds between periodic reads, or 0 if there are none. The server never
+ * waits for acknowledgements of this stream.
  */
 #define GUAC_IPMI_STATUS_PIPE_NAME "ipmi-status"
 
@@ -383,6 +391,66 @@ int guac_ipmi_status_format_power(char* buffer, int size,
         guac_ipmi_power_state power);
 
 /**
+ * Formats a "power pending" status line, naming the power action whose effect
+ * is being followed.
+ *
+ * @param buffer
+ *     The buffer receiving the line, which is always null-terminated and,
+ *     if size is at least 2, newline-terminated.
+ *
+ * @param size
+ *     The size of the buffer, in bytes.
+ *
+ * @param action
+ *     The power action being followed. An action without a name (such as
+ *     GUAC_IPMI_POWER_NONE) is announced as "power unknown".
+ *
+ * @return
+ *     The length of the formatted line, excluding the null terminator.
+ */
+int guac_ipmi_status_format_power_pending(char* buffer, int size,
+        guac_ipmi_power_action action);
+
+/**
+ * Formats a "checked" status line.
+ *
+ * @param buffer
+ *     The buffer receiving the line, which is always null-terminated and,
+ *     if size is at least 2, newline-terminated.
+ *
+ * @param size
+ *     The size of the buffer, in bytes.
+ *
+ * @param age
+ *     The number of seconds since the power state was last read
+ *     successfully.
+ *
+ * @return
+ *     The length of the formatted line, excluding the null terminator.
+ */
+int guac_ipmi_status_format_checked(char* buffer, int size, int age);
+
+/**
+ * Formats a "status-interval" status line.
+ *
+ * @param buffer
+ *     The buffer receiving the line, which is always null-terminated and,
+ *     if size is at least 2, newline-terminated.
+ *
+ * @param size
+ *     The size of the buffer, in bytes.
+ *
+ * @param seconds
+ *     The number of seconds between periodic reads of the power state, or 0
+ *     if there are none.
+ *
+ * @return
+ *     The length of the formatted line, excluding the null terminator.
+ */
+int guac_ipmi_status_format_status_interval(char* buffer, int size,
+        int seconds);
+
+/**
  * Formats a "sol" status line.
  *
  * @param buffer
@@ -448,7 +516,8 @@ int guac_ipmi_status_format_result(char* buffer, int size, const char* id,
 
 /**
  * Opens the GUAC_IPMI_STATUS_PIPE_NAME pipe to a joining user and sends the
- * "version", "access", "power", "sol" and "identify" lines. The user's
+ * "version", "access", "status-interval", "power", "checked" (if the power
+ * state has been read), "sol" and "identify" lines. The user's
  * guac_ipmi_user must already be stored in user->data.
  *
  * @param user
@@ -457,8 +526,9 @@ int guac_ipmi_status_format_result(char* buffer, int size, const char* id,
 void guac_ipmi_status_open(guac_user* user);
 
 /**
- * Sends the current "power" and "sol" lines to every pending user, so that a
- * state change made while they were joining is not missed.
+ * Sends the current "power", "checked", "sol" and "identify" lines to every
+ * pending user, so that a state change made while they were joining is not
+ * missed.
  *
  * @param client
  *     The client whose pending users should be synchronized.
@@ -466,17 +536,43 @@ void guac_ipmi_status_open(guac_user* user);
 void guac_ipmi_status_sync_pending(guac_client* client);
 
 /**
- * Records the chassis power state and announces it to every user and pending
- * user.
+ * Records a chassis power state just read, ending any "power pending" state,
+ * and announces it to every user and pending user if it differs from what was
+ * last announced. A state other than GUAC_IPMI_POWER_STATE_UNKNOWN is a
+ * successful read, which is also announced with a "checked" line.
  *
  * @param client
- *     The client whose power state changed.
+ *     The client whose power state was read.
  *
  * @param power
- *     The new power state.
+ *     The power state read, or GUAC_IPMI_POWER_STATE_UNKNOWN if it could not
+ *     be read.
  */
 void guac_ipmi_status_set_power(guac_client* client,
         guac_ipmi_power_state power);
+
+/**
+ * Records that the effect of the given power action is being followed, and
+ * announces it to every user and pending user as "power pending".
+ *
+ * @param client
+ *     The client whose chassis received the power action.
+ *
+ * @param action
+ *     The power action which succeeded.
+ */
+void guac_ipmi_status_set_power_pending(guac_client* client,
+        guac_ipmi_power_action action);
+
+/**
+ * Records a successful read of the power state which does not change what is
+ * announced (a passing state read while a power action is followed), and
+ * announces the read to every user and pending user with a "checked" line.
+ *
+ * @param client
+ *     The client whose power state was read.
+ */
+void guac_ipmi_status_set_checked(guac_client* client);
 
 /**
  * Records the SOL state and announces it to every user and pending user.

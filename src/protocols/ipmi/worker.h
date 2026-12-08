@@ -29,6 +29,7 @@
 
 #include <pthread.h>
 #include <stdbool.h>
+#include <time.h>
 
 /**
  * The size of guac_ipmi_job.requester_id, including the null terminator.
@@ -47,6 +48,39 @@
 #define GUAC_IPMI_JOB_REQUEST_ID_LENGTH 17
 
 /**
+ * The number of seconds a power action is followed by reads of the power
+ * state before the last state read is announced, whatever it is.
+ */
+#define GUAC_IPMI_SETTLE_WINDOW 30
+
+/**
+ * The number of seconds a soft shutdown is followed by reads of the power
+ * state. The operating system may take minutes to shut down.
+ */
+#define GUAC_IPMI_SETTLE_SOFT_SHUTDOWN_WINDOW 180
+
+/**
+ * The number of seconds between a diagnostic interrupt and the single read of
+ * the power state that follows it.
+ */
+#define GUAC_IPMI_SETTLE_DIAGNOSTIC_DELAY 2
+
+/**
+ * The number of seconds between any other power action and the first read of
+ * the power state that follows it. Each later read doubles the delay, up to
+ * GUAC_IPMI_SETTLE_MAX_DELAY.
+ */
+#define GUAC_IPMI_SETTLE_FIRST_DELAY 1
+
+/**
+ * The longest delay, in seconds, between two reads of the power state
+ * following a power action. This is below three times
+ * GUAC_IPMI_MIN_STATUS_INTERVAL, after which clients consider the power state
+ * stale.
+ */
+#define GUAC_IPMI_SETTLE_MAX_DELAY 8
+
+/**
  * The kinds of chassis operation performed by the worker.
  */
 typedef enum guac_ipmi_job_type {
@@ -57,8 +91,9 @@ typedef enum guac_ipmi_job_type {
     GUAC_IPMI_JOB_NONE,
 
     /**
-     * A chassis power action (guac_ipmi_job.action), followed by a read of
-     * the chassis power state, which is broadcast to every user.
+     * A chassis power action (guac_ipmi_job.action). If it succeeds, the
+     * worker follows its effect with reads of the chassis power state, and
+     * the state it settles on is broadcast to every user.
      */
     GUAC_IPMI_JOB_POWER,
 
@@ -87,10 +122,18 @@ typedef enum guac_ipmi_job_type {
 
     /**
      * The actions performed once the SOL session is up: any configured boot
-     * device override and power-on-connect action, followed by a read of the
-     * chassis power state, which is broadcast to every user.
+     * device override and power-on-connect action. The power state is then
+     * followed as for GUAC_IPMI_JOB_POWER if a power action was applied, and
+     * read once otherwise; either way it is broadcast to every user.
      */
-    GUAC_IPMI_JOB_CONNECT_ACTIONS
+    GUAC_IPMI_JOB_CONNECT_ACTIONS,
+
+    /**
+     * A read of the chassis power state started by the worker itself, either
+     * periodically (status-interval) or while following a power action. It
+     * is never submitted, and never makes the slot busy.
+     */
+    GUAC_IPMI_JOB_POLL
 
 } guac_ipmi_job_type;
 
@@ -247,13 +290,16 @@ typedef struct guac_ipmi_worker_slot {
 typedef struct guac_ipmi_worker {
 
     /**
-     * Lock guarding slot, delivering and the worker's use of client.
+     * Lock guarding slot, delivering, polling, the scheduling of power state
+     * reads (next_poll and the settle_* fields), and the worker's use of
+     * client.
      */
     pthread_mutex_t lock;
 
     /**
      * Condition signalled when a job is placed in the slot, when the worker
-     * is stopped, and when a delivery completes.
+     * is stopped, and when a delivery completes. It uses CLOCK_MONOTONIC, so
+     * that the worker can wait for the next power state read with it.
      */
     pthread_cond_t cond;
 
@@ -284,7 +330,117 @@ typedef struct guac_ipmi_worker {
      */
     guac_thread thread;
 
+    /**
+     * Whether a GUAC_IPMI_JOB_POLL is running. Such a read leaves the slot
+     * idle, so that a job submitted meanwhile is accepted and runs next.
+     */
+    bool polling;
+
+    /**
+     * The interval, in seconds, between periodic reads of the power state, or
+     * zero if there are none.
+     */
+    int status_interval;
+
+    /**
+     * When the next periodic read of the power state is due
+     * (CLOCK_MONOTONIC). Pushed back by every read.
+     */
+    struct timespec next_poll;
+
+    /**
+     * The power action whose effect is being followed by reads of the power
+     * state, or GUAC_IPMI_POWER_NONE if none is.
+     */
+    guac_ipmi_power_action settle_action;
+
+    /**
+     * When following settle_action stops (CLOCK_MONOTONIC).
+     */
+    struct timespec settle_deadline;
+
+    /**
+     * When the next read following settle_action is due (CLOCK_MONOTONIC).
+     */
+    struct timespec settle_next;
+
+    /**
+     * The delay, in seconds, before the last read following settle_action.
+     */
+    int settle_delay;
+
 } guac_ipmi_worker;
+
+/**
+ * Returns the power state a power action is expected to leave the chassis in.
+ *
+ * @param action
+ *     The power action.
+ *
+ * @return
+ *     GUAC_IPMI_POWER_STATE_ON for power-on, power-cycle and hard-reset,
+ *     GUAC_IPMI_POWER_STATE_OFF for power-off and soft-shutdown, and
+ *     GUAC_IPMI_POWER_STATE_UNKNOWN for an action which is not expected to
+ *     change the power state (diagnostic-interrupt).
+ */
+guac_ipmi_power_state guac_ipmi_settle_expected_state(
+        guac_ipmi_power_action action);
+
+/**
+ * Returns whether the given power state, read while following the given
+ * power action, is the final state to announce. That is the case once the
+ * expected state is read, or after any read for an action which has no
+ * expected state. A failed read is never final for an action with an
+ * expected state.
+ *
+ * @param action
+ *     The power action being followed.
+ *
+ * @param power
+ *     The power state read.
+ *
+ * @return
+ *     true if the state read is final, false if reads should continue.
+ */
+bool guac_ipmi_settle_reached(guac_ipmi_power_action action,
+        guac_ipmi_power_state power);
+
+/**
+ * Returns how long the given power action is followed by reads of the power
+ * state.
+ *
+ * @param action
+ *     The power action.
+ *
+ * @return
+ *     The number of seconds after the action at which reads stop.
+ */
+int guac_ipmi_settle_window(guac_ipmi_power_action action);
+
+/**
+ * Returns the delay between the given power action and the first read of the
+ * power state that follows it.
+ *
+ * @param action
+ *     The power action.
+ *
+ * @return
+ *     The delay, in seconds.
+ */
+int guac_ipmi_settle_first_delay(guac_ipmi_power_action action);
+
+/**
+ * Returns the delay before the next read of the power state following a power
+ * action, given the delay before the previous one: twice as long, up to
+ * GUAC_IPMI_SETTLE_MAX_DELAY.
+ *
+ * @param delay
+ *     The previous delay, in seconds.
+ *
+ * @return
+ *     The next delay, in seconds.
+ */
+int guac_ipmi_settle_next_delay(int delay);
 
 /**
  * Submits a job to the given slot, without locking. The checks are applied in
@@ -337,7 +493,8 @@ guac_ipmi_worker* guac_ipmi_worker_create(guac_client* client);
 /**
  * Installs a copy of the chassis configuration described by the given
  * settings and makes the worker ready, placing the given job (if any) in its
- * slot first so that no other job can run before it. Has no effect unless the
+ * slot first so that no other job can run before it. Periodic reads of the
+ * power state start one status interval later. Has no effect unless the
  * worker is in the GUAC_IPMI_WORKER_NOT_READY state.
  *
  * @param worker
@@ -384,8 +541,9 @@ void guac_ipmi_job_set_requester(guac_ipmi_job* job, guac_user* user);
  * Stops the worker. No further job is accepted or started, and no result is
  * delivered afterward. If the worker is idle, its thread is joined and the
  * worker freed. If it is in the middle of a chassis operation, which may block
- * until the chassis session times out, its thread is detached and the worker
- * is deliberately leaked: the thread exits on its own once the operation
+ * until the chassis session times out (including a read of the power state
+ * the worker started itself), its thread is detached and the worker is
+ * deliberately leaked: the thread exits on its own once the operation
  * returns, without touching the client. The plugin is kept loaded for this
  * reason (see guac_client_init()). Must be called only after every user has
  * left.

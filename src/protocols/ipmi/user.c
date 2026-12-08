@@ -55,13 +55,14 @@ int guac_ipmi_user_join_handler(guac_user* user, int argc, char** argv) {
     pthread_mutex_init(&ipmi_user->lock, NULL);
     user->data = ipmi_user;
 
-    /* The owner's settings seed the values changeable through argv, before
-     * any of them is announced */
+    /* The owner's settings seed the values changeable through argv, and the
+     * status interval, before any of them is announced */
     if (user->owner) {
         pthread_mutex_lock(&ipmi_client->state_lock);
         ipmi_client->boot_device = settings->boot_device;
         ipmi_client->boot_persistent = settings->boot_persistent;
         ipmi_client->identify_interval = settings->identify_interval;
+        ipmi_client->status_interval = settings->status_interval;
         pthread_mutex_unlock(&ipmi_client->state_lock);
     }
 

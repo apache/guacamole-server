@@ -91,6 +91,9 @@ int guac_client_init(guac_client* client) {
     ipmi_client->console_fd = -1;
     ipmi_client->sol_state = GUAC_IPMI_SOL_CONNECTING;
     ipmi_client->power_state = GUAC_IPMI_POWER_STATE_UNKNOWN;
+    ipmi_client->power_pending = GUAC_IPMI_POWER_NONE;
+    ipmi_client->power_checked = false;
+    ipmi_client->status_interval = GUAC_IPMI_DEFAULT_STATUS_INTERVAL;
     ipmi_client->boot_device = GUAC_IPMI_BOOT_NONE;
     ipmi_client->boot_persistent = false;
     ipmi_client->identify_interval = GUAC_IPMI_DEFAULT_IDENTIFY_INTERVAL;

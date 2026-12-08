@@ -153,6 +153,7 @@ const char* GUAC_IPMI_CLIENT_ARGS[] = {
     "chassis-retransmission-timeout",
     "sel-max-entries",
     "identify-interval",
+    "status-interval",
     "disable-power-control",
     NULL
 };
@@ -388,6 +389,14 @@ enum IPMI_ARGS_IDX {
      * to GUAC_IPMI_DEFAULT_IDENTIFY_INTERVAL.
      */
     IDX_IDENTIFY_INTERVAL,
+
+    /**
+     * The interval, in seconds, at which the chassis power state is read
+     * while idle: 0 to disable, or GUAC_IPMI_MIN_STATUS_INTERVAL to
+     * GUAC_IPMI_MAX_STATUS_INTERVAL. Optional; defaults to
+     * GUAC_IPMI_DEFAULT_STATUS_INTERVAL.
+     */
+    IDX_STATUS_INTERVAL,
 
     /**
      * "true" if this user may not control the chassis (power actions,
@@ -773,6 +782,22 @@ guac_ipmi_settings* guac_ipmi_parse_args(guac_user* user,
                 settings->identify_interval, GUAC_IPMI_MAX_IDENTIFY_INTERVAL,
                 GUAC_IPMI_DEFAULT_IDENTIFY_INTERVAL);
         settings->identify_interval = GUAC_IPMI_DEFAULT_IDENTIFY_INTERVAL;
+    }
+
+    /* Read the status interval */
+    settings->status_interval =
+        guac_user_parse_args_int(user, GUAC_IPMI_CLIENT_ARGS, argv,
+                IDX_STATUS_INTERVAL, GUAC_IPMI_DEFAULT_STATUS_INTERVAL);
+
+    if (settings->status_interval != 0
+            && (settings->status_interval < GUAC_IPMI_MIN_STATUS_INTERVAL
+                || settings->status_interval > GUAC_IPMI_MAX_STATUS_INTERVAL)) {
+        guac_user_log(user, GUAC_LOG_WARNING, "Status interval %i is neither "
+                "0 nor in the range %i-%i; using the default of %i.",
+                settings->status_interval, GUAC_IPMI_MIN_STATUS_INTERVAL,
+                GUAC_IPMI_MAX_STATUS_INTERVAL,
+                GUAC_IPMI_DEFAULT_STATUS_INTERVAL);
+        settings->status_interval = GUAC_IPMI_DEFAULT_STATUS_INTERVAL;
     }
 
     /* Read credentials */

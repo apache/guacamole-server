@@ -322,6 +322,29 @@ int guac_ipmi_status_format_power(char* buffer, int size,
 
 }
 
+int guac_ipmi_status_format_power_pending(char* buffer, int size,
+        guac_ipmi_power_action action) {
+
+    const char* name = guac_ipmi_control_power_action_name(action);
+    if (name == NULL)
+        return guac_ipmi_status_format_power(buffer, size,
+                GUAC_IPMI_POWER_STATE_UNKNOWN);
+
+    return guac_ipmi_status_format_line(buffer, size, "power pending %s",
+            name);
+
+}
+
+int guac_ipmi_status_format_checked(char* buffer, int size, int age) {
+    return guac_ipmi_status_format_line(buffer, size, "checked %i", age);
+}
+
+int guac_ipmi_status_format_status_interval(char* buffer, int size,
+        int seconds) {
+    return guac_ipmi_status_format_line(buffer, size, "status-interval %i",
+            seconds);
+}
+
 int guac_ipmi_status_format_sol(char* buffer, int size,
         guac_ipmi_sol_state sol) {
 
@@ -491,7 +514,32 @@ static guac_ipmi_access guac_ipmi_status_user_access(
 }
 
 /**
- * Sends the current "power", "sol" and "identify" lines to the given user.
+ * Returns the number of whole seconds elapsed since the given
+ * CLOCK_MONOTONIC time.
+ *
+ * @param since
+ *     The earlier time.
+ *
+ * @return
+ *     The number of whole seconds elapsed, never negative.
+ */
+static int guac_ipmi_status_age(const struct timespec* since) {
+
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+
+    long age = (long) (now.tv_sec - since->tv_sec);
+    if (now.tv_nsec < since->tv_nsec)
+        age--;
+
+    return age > 0 ? (int) age : 0;
+
+}
+
+/**
+ * Sends the current "power", "checked", "sol" and "identify" lines to the
+ * given user. "checked" is sent only if the power state has been read
+ * successfully, and carries the age of that read.
  *
  * @param user
  *     The user to send the lines to.
@@ -503,12 +551,26 @@ static void guac_ipmi_status_send_state(guac_user* user) {
 
     pthread_mutex_lock(&ipmi_client->state_lock);
     guac_ipmi_power_state power = ipmi_client->power_state;
+    guac_ipmi_power_action pending = ipmi_client->power_pending;
+    bool checked = ipmi_client->power_checked;
+    int age = checked ? guac_ipmi_status_age(&ipmi_client->power_checked_at)
+                      : 0;
     guac_ipmi_sol_state sol = ipmi_client->sol_state;
     int identify_interval = ipmi_client->identify_interval;
     pthread_mutex_unlock(&ipmi_client->state_lock);
 
-    guac_ipmi_status_send_line(user, line,
-            guac_ipmi_status_format_power(line, sizeof(line), power));
+    if (pending != GUAC_IPMI_POWER_NONE)
+        guac_ipmi_status_send_line(user, line,
+                guac_ipmi_status_format_power_pending(line, sizeof(line),
+                    pending));
+    else
+        guac_ipmi_status_send_line(user, line,
+                guac_ipmi_status_format_power(line, sizeof(line), power));
+
+    if (checked)
+        guac_ipmi_status_send_line(user, line,
+                guac_ipmi_status_format_checked(line, sizeof(line), age));
+
     guac_ipmi_status_send_line(user, line,
             guac_ipmi_status_format_sol(line, sizeof(line), sol));
     guac_ipmi_status_send_line(user, line,
@@ -541,6 +603,15 @@ void guac_ipmi_status_open(guac_user* user) {
             guac_ipmi_status_format_access(line, sizeof(line),
                 guac_ipmi_status_user_access(ipmi_user)));
 
+    guac_ipmi_client* ipmi_client = (guac_ipmi_client*) user->client->data;
+    pthread_mutex_lock(&ipmi_client->state_lock);
+    int status_interval = ipmi_client->status_interval;
+    pthread_mutex_unlock(&ipmi_client->state_lock);
+
+    guac_ipmi_status_send_line(user, line,
+            guac_ipmi_status_format_status_interval(line, sizeof(line),
+                status_interval));
+
     guac_ipmi_status_send_state(user);
 
 }
@@ -572,13 +643,59 @@ void guac_ipmi_status_set_power(guac_client* client,
         guac_ipmi_power_state power) {
 
     guac_ipmi_client* ipmi_client = (guac_ipmi_client*) client->data;
+    bool read = (power != GUAC_IPMI_POWER_STATE_UNKNOWN);
 
     pthread_mutex_lock(&ipmi_client->state_lock);
+    bool changed = ipmi_client->power_state != power
+            || ipmi_client->power_pending != GUAC_IPMI_POWER_NONE;
     ipmi_client->power_state = power;
+    ipmi_client->power_pending = GUAC_IPMI_POWER_NONE;
+    if (read) {
+        ipmi_client->power_checked = true;
+        clock_gettime(CLOCK_MONOTONIC, &ipmi_client->power_checked_at);
+    }
     pthread_mutex_unlock(&ipmi_client->state_lock);
 
     char line[GUAC_IPMI_STATUS_LINE_LENGTH];
-    guac_ipmi_status_format_power(line, sizeof(line), power);
+
+    if (changed) {
+        guac_ipmi_status_format_power(line, sizeof(line), power);
+        guac_ipmi_status_broadcast(client, line);
+    }
+
+    if (read) {
+        guac_ipmi_status_format_checked(line, sizeof(line), 0);
+        guac_ipmi_status_broadcast(client, line);
+    }
+
+}
+
+void guac_ipmi_status_set_power_pending(guac_client* client,
+        guac_ipmi_power_action action) {
+
+    guac_ipmi_client* ipmi_client = (guac_ipmi_client*) client->data;
+
+    pthread_mutex_lock(&ipmi_client->state_lock);
+    ipmi_client->power_pending = action;
+    pthread_mutex_unlock(&ipmi_client->state_lock);
+
+    char line[GUAC_IPMI_STATUS_LINE_LENGTH];
+    guac_ipmi_status_format_power_pending(line, sizeof(line), action);
+    guac_ipmi_status_broadcast(client, line);
+
+}
+
+void guac_ipmi_status_set_checked(guac_client* client) {
+
+    guac_ipmi_client* ipmi_client = (guac_ipmi_client*) client->data;
+
+    pthread_mutex_lock(&ipmi_client->state_lock);
+    ipmi_client->power_checked = true;
+    clock_gettime(CLOCK_MONOTONIC, &ipmi_client->power_checked_at);
+    pthread_mutex_unlock(&ipmi_client->state_lock);
+
+    char line[GUAC_IPMI_STATUS_LINE_LENGTH];
+    guac_ipmi_status_format_checked(line, sizeof(line), 0);
     guac_ipmi_status_broadcast(client, line);
 
 }

@@ -41,6 +41,8 @@ test_ipmi_SOURCES =                \
     settings/encryption_policy.c   \
     settings/k_g.c                 \
     settings/parse_enums.c         \
+    settings/status_interval.c     \
+    worker/settle.c                \
     worker/slot.c
 
 test_ipmi_CFLAGS =                \
