@@ -580,7 +580,11 @@ static int __guac_ipmi_resolve_hostname(guac_client* client) {
     guac_ipmi_resolution* resolution =
         guac_mem_zalloc(sizeof(guac_ipmi_resolution));
     pthread_mutex_init(&resolution->lock, NULL);
-    pthread_cond_init(&resolution->finished_cond, NULL);
+    pthread_condattr_t cond_attr;
+    pthread_condattr_init(&cond_attr);
+    pthread_condattr_setclock(&cond_attr, CLOCK_MONOTONIC);
+    pthread_cond_init(&resolution->finished_cond, &cond_attr);
+    pthread_condattr_destroy(&cond_attr);
     resolution->hostname = guac_strdup(settings->hostname);
 
     pthread_t resolver;
@@ -611,7 +615,7 @@ static int __guac_ipmi_resolve_hostname(guac_client* client) {
             break;
 
         struct timespec wake;
-        clock_gettime(CLOCK_REALTIME, &wake);
+        clock_gettime(CLOCK_MONOTONIC, &wake);
         wake.tv_nsec += GUAC_IPMI_RESOLVE_INTERVAL * 1000000L;
         if (wake.tv_nsec >= 1000000000L) {
             wake.tv_sec++;

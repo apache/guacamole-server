@@ -384,9 +384,11 @@ int guac_ipmi_argv_callback(guac_user* user, const char* mimetype,
     if (result == GUAC_IPMI_ARGV_REFUSED) {
         char current[64];
         if (!guac_ipmi_argv_current_value(user->client, name, current,
-                    sizeof(current)))
+                    sizeof(current))) {
             guac_user_stream_argv(user, user->socket, "text/plain", name,
                     current);
+            guac_socket_flush(user->socket);
+        }
     }
 
     /* Anything but an accepted value must not be echoed by libguac */
