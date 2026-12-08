@@ -284,6 +284,13 @@ typedef struct guac_ipmi_settings {
     char* hostname;
 
     /**
+     * The numeric IP address hostname resolves to, which every IPMI session
+     * connects to. Not a connection parameter: set by the client thread
+     * before any session is opened, and NULL until then.
+     */
+    char* address;
+
+    /**
      * The IPMI session timeout, in seconds.
      */
     int timeout;

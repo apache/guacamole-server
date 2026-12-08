@@ -660,6 +660,7 @@ static void guac_ipmi_worker_deliver(guac_ipmi_worker* worker,
 static void guac_ipmi_worker_free_config(guac_ipmi_chassis_config* config) {
 
     guac_mem_free(config->hostname);
+    guac_mem_free(config->address);
     guac_mem_free(config->username);
 
     if (config->password != NULL)
@@ -771,6 +772,7 @@ void guac_ipmi_worker_start(guac_ipmi_worker* worker,
 
     guac_ipmi_chassis_config* config = &worker->config;
     config->hostname = guac_strdup(settings->hostname);
+    config->address = guac_strdup(settings->address);
     config->username = guac_strdup(settings->username);
     config->password = guac_strdup(settings->password);
 

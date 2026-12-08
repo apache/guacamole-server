@@ -1064,6 +1064,7 @@ void guac_ipmi_settings_free(guac_ipmi_settings* settings) {
 
     /* Free network connection information */
     guac_mem_free(settings->hostname);
+    guac_mem_free(settings->address);
 
     /* Free credentials, scrubbing the sensitive BMC secrets from memory before
      * releasing them so plaintext does not linger in freed heap. */

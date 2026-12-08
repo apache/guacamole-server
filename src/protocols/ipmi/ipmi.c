@@ -33,12 +33,16 @@
 #include <ipmiconsole.h>
 
 #include <errno.h>
+#include <netdb.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/types.h>
+#include <time.h>
 #include <unistd.h>
 
 /**
@@ -290,7 +294,7 @@ static ipmiconsole_ctx_t __guac_ipmi_create_session(guac_client* client) {
     };
 
     /* Create the SOL context */
-    ipmiconsole_ctx_t ctx = ipmiconsole_ctx_create(settings->hostname,
+    ipmiconsole_ctx_t ctx = ipmiconsole_ctx_create(settings->address,
             &ipmi_config, &protocol_config, &engine_config);
     if (ctx == NULL) {
         guac_client_abort(client, GUAC_PROTOCOL_STATUS_SERVER_ERROR,
@@ -374,6 +378,282 @@ static void* __guac_ipmi_set_owner_requester(guac_user* user, void* data) {
                 sizeof(job->requester_name));
 
     return NULL;
+
+}
+
+/**
+ * The interval, in milliseconds, at which the client thread checks whether
+ * the connection is stopping while waiting for the hostname to resolve.
+ */
+#define GUAC_IPMI_RESOLVE_INTERVAL 100
+
+/**
+ * The state of one hostname resolution, shared between the client thread and
+ * the detached resolver thread performing it. Whichever of the two finishes
+ * with it last frees it: the resolver if the client thread abandoned it, the
+ * client thread otherwise. The resolver thread touches nothing else, so that
+ * it may safely outlive the connection (the module pin keeps its code
+ * mapped).
+ */
+typedef struct guac_ipmi_resolution {
+
+    /**
+     * Lock guarding every field below.
+     */
+    pthread_mutex_t lock;
+
+    /**
+     * Signalled when the resolver thread has finished.
+     */
+    pthread_cond_t finished_cond;
+
+    /**
+     * The hostname to resolve.
+     */
+    char* hostname;
+
+    /**
+     * The resolved numeric address, valid once finished is set and error is
+     * zero.
+     */
+    char address[NI_MAXHOST];
+
+    /**
+     * Zero if the hostname was resolved, otherwise the getaddrinfo() error
+     * code, valid once finished is set.
+     */
+    int error;
+
+    /**
+     * Whether the resolver thread has finished.
+     */
+    bool finished;
+
+    /**
+     * Whether the client thread stopped waiting, leaving the resolver thread
+     * to free this structure.
+     */
+    bool abandoned;
+
+} guac_ipmi_resolution;
+
+/**
+ * Frees the given resolution state.
+ *
+ * @param resolution
+ *     The resolution state to free.
+ */
+static void __guac_ipmi_resolution_free(guac_ipmi_resolution* resolution) {
+    pthread_cond_destroy(&resolution->finished_cond);
+    pthread_mutex_destroy(&resolution->lock);
+    guac_mem_free(resolution->hostname);
+    guac_mem_free(resolution);
+}
+
+/**
+ * Resolves the given hostname to a numeric address, preferring the first
+ * IPv4 address over IPv6 addresses.
+ *
+ * @param hostname
+ *     The hostname (or numeric address) to resolve.
+ *
+ * @param flags
+ *     Additional getaddrinfo() flags, such as AI_NUMERICHOST.
+ *
+ * @param address
+ *     The buffer receiving the numeric address.
+ *
+ * @param size
+ *     The size of the address buffer, in bytes.
+ *
+ * @return
+ *     Zero on success, or a getaddrinfo() error code.
+ */
+static int __guac_ipmi_resolve(const char* hostname, int flags,
+        char* address, size_t size) {
+
+    struct addrinfo hints = {
+        .ai_family = AF_UNSPEC,
+        .ai_socktype = SOCK_DGRAM,
+        .ai_flags = flags
+    };
+
+    struct addrinfo* results;
+    int error = getaddrinfo(hostname, NULL, &hints, &results);
+    if (error)
+        return error;
+
+    struct addrinfo* chosen = NULL;
+    for (struct addrinfo* current = results; current != NULL;
+            current = current->ai_next) {
+
+        if (current->ai_family == AF_INET) {
+            chosen = current;
+            break;
+        }
+
+        if (current->ai_family == AF_INET6 && chosen == NULL)
+            chosen = current;
+
+    }
+
+    if (chosen == NULL)
+        error = EAI_FAMILY;
+    else
+        error = getnameinfo(chosen->ai_addr, chosen->ai_addrlen, address,
+                size, NULL, 0, NI_NUMERICHOST);
+
+    freeaddrinfo(results);
+    return error;
+
+}
+
+/**
+ * Detached thread which resolves the hostname of the given resolution state,
+ * then either signals the waiting client thread or, if it was abandoned,
+ * frees the state.
+ *
+ * @param data
+ *     The guac_ipmi_resolution.
+ *
+ * @return
+ *     Always NULL.
+ */
+static void* __guac_ipmi_resolver_thread(void* data) {
+
+    guac_ipmi_resolution* resolution = (guac_ipmi_resolution*) data;
+
+    char address[NI_MAXHOST];
+    int error = __guac_ipmi_resolve(resolution->hostname, 0, address,
+            sizeof(address));
+
+    pthread_mutex_lock(&resolution->lock);
+
+    resolution->error = error;
+    if (!error)
+        guac_strlcpy(resolution->address, address,
+                sizeof(resolution->address));
+
+    resolution->finished = true;
+    bool abandoned = resolution->abandoned;
+    pthread_cond_signal(&resolution->finished_cond);
+
+    pthread_mutex_unlock(&resolution->lock);
+
+    if (abandoned)
+        __guac_ipmi_resolution_free(resolution);
+
+    return NULL;
+
+}
+
+/**
+ * Resolves the configured hostname to the numeric address that every IPMI
+ * session connects to, storing it in the settings. Neither libipmiconsole nor
+ * libfreeipmi then performs name resolution, which cannot be interrupted and
+ * would otherwise delay teardown. A numeric address is used as is. A name is
+ * resolved by a detached thread, waited for in short steps so that the wait
+ * ends as soon as the connection begins stopping, or once the SOL timeout
+ * elapses.
+ *
+ * @param client
+ *     The client whose hostname should be resolved.
+ *
+ * @return
+ *     Zero if the hostname was resolved, non-zero if it could not be (with
+ *     the connection aborted) or the connection began stopping.
+ */
+static int __guac_ipmi_resolve_hostname(guac_client* client) {
+
+    guac_ipmi_client* ipmi_client = (guac_ipmi_client*) client->data;
+    guac_ipmi_settings* settings = ipmi_client->settings;
+
+    char address[NI_MAXHOST];
+
+    /* A numeric address needs no lookup */
+    if (__guac_ipmi_resolve(settings->hostname, AI_NUMERICHOST, address,
+                sizeof(address)) == 0) {
+        settings->address = guac_strdup(address);
+        return 0;
+    }
+
+    guac_ipmi_resolution* resolution =
+        guac_mem_zalloc(sizeof(guac_ipmi_resolution));
+    pthread_mutex_init(&resolution->lock, NULL);
+    pthread_cond_init(&resolution->finished_cond, NULL);
+    resolution->hostname = guac_strdup(settings->hostname);
+
+    pthread_t resolver;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    int created = pthread_create(&resolver, &attr,
+            __guac_ipmi_resolver_thread, resolution);
+    pthread_attr_destroy(&attr);
+
+    if (created != 0) {
+        __guac_ipmi_resolution_free(resolution);
+        guac_client_abort(client, GUAC_PROTOCOL_STATUS_SERVER_ERROR,
+                "Unable to start hostname resolution.");
+        return 1;
+    }
+
+    int timeout = settings->timeout > 0
+            ? settings->timeout : GUAC_IPMI_DEFAULT_TIMEOUT;
+    guac_timestamp deadline = guac_timestamp_current() + timeout * 1000;
+
+    pthread_mutex_lock(&resolution->lock);
+
+    while (!resolution->finished) {
+
+        if (__guac_ipmi_should_stop(client)
+                || guac_timestamp_current() >= deadline)
+            break;
+
+        struct timespec wake;
+        clock_gettime(CLOCK_REALTIME, &wake);
+        wake.tv_nsec += GUAC_IPMI_RESOLVE_INTERVAL * 1000000L;
+        if (wake.tv_nsec >= 1000000000L) {
+            wake.tv_sec++;
+            wake.tv_nsec -= 1000000000L;
+        }
+
+        pthread_cond_timedwait(&resolution->finished_cond, &resolution->lock,
+                &wake);
+
+    }
+
+    /* Leave an unfinished lookup to the resolver thread, which frees the
+     * state when it returns */
+    if (!resolution->finished) {
+
+        resolution->abandoned = true;
+        pthread_mutex_unlock(&resolution->lock);
+
+        if (!__guac_ipmi_should_stop(client))
+            guac_client_abort(client, GUAC_PROTOCOL_STATUS_UPSTREAM_NOT_FOUND,
+                    "Unable to resolve hostname \"%s\": no answer within "
+                    "%i seconds.", settings->hostname, timeout);
+        return 1;
+
+    }
+
+    int error = resolution->error;
+    if (!error)
+        settings->address = guac_strdup(resolution->address);
+    pthread_mutex_unlock(&resolution->lock);
+    __guac_ipmi_resolution_free(resolution);
+
+    if (error) {
+        guac_client_abort(client, GUAC_PROTOCOL_STATUS_UPSTREAM_NOT_FOUND,
+                "Unable to resolve hostname \"%s\": %s", settings->hostname,
+                gai_strerror(error));
+        return 1;
+    }
+
+    guac_client_log(client, GUAC_LOG_DEBUG, "Resolved hostname \"%s\" to "
+            "%s.", settings->hostname, settings->address);
+    return 0;
 
 }
 
@@ -497,6 +777,13 @@ void* guac_ipmi_client_thread(void* data) {
     if (__guac_ipmi_prompt_credentials(client)) {
         guac_client_log(client, GUAC_LOG_DEBUG, "Connection stopped while "
                 "waiting for credentials.");
+        return NULL;
+    }
+
+    /* Resolve the hostname once, before any IPMI session is opened; both the
+     * SOL session and the chassis worker connect to the resulting address */
+    if (__guac_ipmi_resolve_hostname(client)) {
+        guac_ipmi_status_set_sol(client, GUAC_IPMI_SOL_DISCONNECTED);
         return NULL;
     }
 

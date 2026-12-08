@@ -72,9 +72,17 @@ typedef int guac_ipmi_chassis_cancel_check(void* data);
 typedef struct guac_ipmi_chassis_config {
 
     /**
-     * The hostname or IP address of the BMC.
+     * The hostname or IP address of the BMC, as configured. Used to name
+     * System Event Log downloads.
      */
     char* hostname;
+
+    /**
+     * The numeric IP address of the BMC, resolved from hostname by the
+     * client thread, which chassis sessions connect to so that they never
+     * perform name resolution themselves.
+     */
+    char* address;
 
     /**
      * The username to authenticate with, or NULL.

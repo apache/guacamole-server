@@ -286,7 +286,7 @@ static ipmi_ctx_t guac_ipmi_chassis_connect(
     /* Open an IPMI 2.0 (RMCP+) out-of-band session using the configured
      * (always positive) chassis session and retransmission timeouts */
     if (ipmi_ctx_open_outofband_2_0(ctx,
-                config->hostname,
+                config->address,
                 config->username,
                 config->password,
                 k_g, k_g_len,
