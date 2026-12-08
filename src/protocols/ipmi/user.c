@@ -29,12 +29,10 @@
 
 #include <guacamole/argv.h>
 #include <guacamole/client.h>
-#include <guacamole/socket.h>
 #include <guacamole/mem.h>
 #include <guacamole/user.h>
 
 #include <pthread.h>
-#include <string.h>
 
 int guac_ipmi_user_join_handler(guac_user* user, int argc, char** argv) {
 

@@ -164,18 +164,15 @@ int guac_ipmi_client_free_handler(guac_client* client) {
         shutdown(ipmi_client->console_fd, SHUT_RDWR);
     pthread_mutex_unlock(&ipmi_client->state_lock);
 
-    /* Stop the terminal — closing its input pipe to unblock the input thread —
-     * WITHOUT freeing it yet. The client thread may still be writing SOL output
-     * to the terminal until it has fully exited, so the terminal must outlive
-     * the join below to avoid a use-after-free. */
+    /* Stop the terminal, closing its input pipe to unblock the input thread.
+     * It is freed only after the join below, as the client thread may still
+     * be writing SOL output to it until then. */
     if (ipmi_client->term != NULL)
         guac_terminal_stop(ipmi_client->term);
 
-    /* Wait for the client thread to fully exit before touching anything it
-     * uses. Joined unconditionally (not only when a SOL context was
-     * established) so early-failure setup paths do not leak the joinable
-     * thread. The client thread notices the stopping flag within one SOL
-     * status or read poll interval. */
+    /* Wait for the client thread to exit before touching anything it uses,
+     * whether or not it established a SOL session. It notices the stopping
+     * flag within one SOL status or read poll interval. */
     guac_thread_join(&ipmi_client->client_thread, NULL);
 
     /* Stop the chassis worker: joined if idle, otherwise detached and left to

@@ -65,9 +65,9 @@ libguac_client_ipmi_la_CFLAGS = \
 
 libguac_client_ipmi_la_LIBADD = \
     @COMMON_LTLIB@              \
-    @LIBGUAC_LTLIB@            \
-    @TERMINAL_LTLIB@           \
-    @IPMI_LIBS@                \
+    @LIBGUAC_LTLIB@             \
+    @TERMINAL_LTLIB@            \
+    @IPMI_LIBS@                 \
     @DL_LIBS@
 
 libguac_client_ipmi_la_LDFLAGS = \

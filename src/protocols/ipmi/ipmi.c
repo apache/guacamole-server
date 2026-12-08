@@ -38,7 +38,6 @@
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
-#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/types.h>
@@ -135,8 +134,7 @@ static bool __guac_ipmi_should_stop(guac_client* client) {
 
 /**
  * Waits for data on the given file descriptor for up to
- * GUAC_IPMI_READ_POLL_TIMEOUT milliseconds. The return value is identical to
- * that of poll(): 0 on timeout, < 0 on error, and > 0 on success.
+ * GUAC_IPMI_READ_POLL_TIMEOUT milliseconds.
  *
  * @param console_fd
  *     The file descriptor to wait for.
@@ -966,7 +964,6 @@ void* guac_ipmi_client_thread(void* data) {
                 "IPMI SOL session lost: %s", ipmiconsole_ctx_errormsg(ctx));
 
     /* Kill client and wait for input thread to die */
-
     guac_client_stop(client);
     guac_thread_join(&input_thread, NULL);
 

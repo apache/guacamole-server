@@ -593,9 +593,8 @@ static void* guac_ipmi_worker_send_to_requester(guac_user* user,
  * Delivers the result of a job: any power state read, and the result of a
  * boot device override, go to every user and pending user, and any other
  * "result" line (plus any download) to the user which requested the job, if
- * still present. Must be called with the worker's
- * delivering flag set and its lock released, so that slow users never delay
- * submissions.
+ * still present. Must be called with the worker's delivering flag set and its
+ * lock released, so that slow users never delay submissions.
  *
  * @param worker
  *     The worker delivering the result.
