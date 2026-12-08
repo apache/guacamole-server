@@ -872,6 +872,14 @@ static void guac_ipmi_control_dispatch(guac_user* user, const char* line) {
                 && ipmiconsole_ctx_generate_break(ipmi_client->console_ctx)
                     == 0;
         pthread_mutex_unlock(&ipmi_client->state_lock);
+
+        /* Audited like the chassis worker's jobs */
+        guac_user_log(user, GUAC_LOG_INFO, "User \"%s\" requested a serial "
+                "break: %s.", user->info.name != NULL
+                    && user->info.name[0] != '\0'
+                    ? user->info.name : user->user_id,
+                ok ? "succeeded" : "failed");
+
         guac_ipmi_status_send_result(user, id,
                 ok ? GUAC_IPMI_RESULT_OK : GUAC_IPMI_RESULT_ERROR,
                 ok ? "Break sent." : "Unable to send break.");
