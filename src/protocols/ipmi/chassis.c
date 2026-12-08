@@ -381,15 +381,14 @@ int guac_ipmi_chassis_set_boot_device(const guac_ipmi_chassis_config* config,
          * boot device, persistence, and "valid" markers are left at their
          * default/disabled (0) values. Writing the whole parameter avoids
          * the read-modify-write of "ipmi-chassis --set-boot-flags", which
-         * some BMCs reject. For no override with persistence off, this is
-         * the same five bytes "ipmitool chassis bootdev none" sends (valid,
-         * legacy, next boot, device "no override"). With persistence on, it
-         * is valid-persistently with device "no override", which clears the
-         * override as well. */
+         * some BMCs reject. Clearing the override ignores the persistence
+         * setting and sends the same five bytes as "ipmitool chassis bootdev
+         * none" (valid, legacy, next boot, device "no override"). */
+        bool clear = (device == GUAC_IPMI_BOOT_NONE);
         if (ipmi_cmd_set_system_boot_options_boot_flags(ctx,
                     IPMI_SYSTEM_BOOT_OPTIONS_PARAMETER_VALID_UNLOCKED,
                     IPMI_SYSTEM_BOOT_OPTION_BOOT_FLAG_BOOT_TYPE_PC_COMPATIBLE,
-                    persistent
+                    persistent && !clear
                         ? IPMI_SYSTEM_BOOT_OPTION_BOOT_FLAG_VALID_PERSISTENTLY
                         : IPMI_SYSTEM_BOOT_OPTION_BOOT_FLAG_VALID_FOR_NEXT_BOOT,
                     IPMI_SYSTEM_BOOT_OPTION_BOOT_FLAG_VALID,
