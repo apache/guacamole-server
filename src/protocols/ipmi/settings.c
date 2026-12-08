@@ -35,6 +35,83 @@
 #include <stdlib.h>
 #include <string.h>
 
+/**
+ * A single FreeIPMI workaround flag, mapping a user-facing token to the
+ * corresponding libipmiconsole (SOL) and libfreeipmi (chassis) flag bits. A
+ * chassis bit of 0 indicates the flag has no equivalent in the chassis
+ * (out-of-band 2.0) namespace and applies to the SOL session only.
+ */
+typedef struct guac_ipmi_workaround_token {
+
+    /**
+     * The user-facing token name identifying this workaround flag.
+     */
+    const char* name;
+
+    /**
+     * The corresponding libipmiconsole (SOL) flag bit
+     * (IPMICONSOLE_WORKAROUND_*).
+     */
+    unsigned int sol_flag;
+
+    /**
+     * The corresponding libfreeipmi (chassis) flag bit
+     * (IPMI_WORKAROUND_FLAGS_OUTOFBAND_2_0_*), or 0 if the flag has no chassis
+     * equivalent.
+     */
+    unsigned int chassis_flag;
+
+} guac_ipmi_workaround_token;
+
+static const guac_ipmi_workaround_token GUAC_IPMI_WORKAROUND_TOKENS[] = {
+    { "authcap",              IPMICONSOLE_WORKAROUND_AUTHENTICATION_CAPABILITIES,     IPMI_WORKAROUND_FLAGS_OUTOFBAND_2_0_AUTHENTICATION_CAPABILITIES },
+    { "intel20",              IPMICONSOLE_WORKAROUND_INTEL_2_0_SESSION,               IPMI_WORKAROUND_FLAGS_OUTOFBAND_2_0_INTEL_2_0_SESSION },
+    { "supermicro20",         IPMICONSOLE_WORKAROUND_SUPERMICRO_2_0_SESSION,          IPMI_WORKAROUND_FLAGS_OUTOFBAND_2_0_SUPERMICRO_2_0_SESSION },
+    { "sun20",                IPMICONSOLE_WORKAROUND_SUN_2_0_SESSION,                 IPMI_WORKAROUND_FLAGS_OUTOFBAND_2_0_SUN_2_0_SESSION },
+    { "opensesspriv",         IPMICONSOLE_WORKAROUND_OPEN_SESSION_PRIVILEGE,          IPMI_WORKAROUND_FLAGS_OUTOFBAND_2_0_OPEN_SESSION_PRIVILEGE },
+    { "integritycheckvalue",  IPMICONSOLE_WORKAROUND_NON_EMPTY_INTEGRITY_CHECK_VALUE, IPMI_WORKAROUND_FLAGS_OUTOFBAND_2_0_NON_EMPTY_INTEGRITY_CHECK_VALUE },
+    { "nochecksumcheck",      IPMICONSOLE_WORKAROUND_NO_CHECKSUM_CHECK,               IPMI_WORKAROUND_FLAGS_OUTOFBAND_2_0_NO_CHECKSUM_CHECK },
+    { "serialalertsdeferred", IPMICONSOLE_WORKAROUND_SERIAL_ALERTS_DEFERRED,          0 },
+    { "solpacketseq",         IPMICONSOLE_WORKAROUND_INCREMENT_SOL_PACKET_SEQUENCE,   0 },
+    { "solpayloadsize",       IPMICONSOLE_WORKAROUND_IGNORE_SOL_PAYLOAD_SIZE,         0 },
+    { "solport",              IPMICONSOLE_WORKAROUND_IGNORE_SOL_PORT,                 0 },
+    { "solstatus",            IPMICONSOLE_WORKAROUND_SKIP_SOL_ACTIVATION_STATUS,      0 },
+    { "channelpayload",       IPMICONSOLE_WORKAROUND_SKIP_CHANNEL_PAYLOAD_SUPPORT,    0 }
+};
+
+/**
+ * A vendor preset expanding to a set of individual workaround tokens known to
+ * be commonly required for that vendor's BMCs.
+ */
+typedef struct guac_ipmi_workaround_preset {
+
+    /**
+     * The user-facing vendor preset name.
+     */
+    const char* name;
+
+    /**
+     * The comma-separated list of individual workaround tokens this preset
+     * expands to.
+     */
+    const char* tokens;
+
+} guac_ipmi_workaround_preset;
+
+static const guac_ipmi_workaround_preset GUAC_IPMI_WORKAROUND_PRESETS[] = {
+    { "none",       "" },
+    { "supermicro", "supermicro20,opensesspriv,integritycheckvalue,solpayloadsize,solport,solstatus" },
+    { "intel",      "intel20,opensesspriv,integritycheckvalue" },
+    { "sun",        "sun20,authcap,opensesspriv,solpayloadsize" },
+    { "dell",       "opensesspriv,solpayloadsize" },
+
+    /* Modern HPE iLO and Lenovo XCC generations generally require no
+     * workarounds; these presets are provided for discoverability and may be
+     * combined with explicit tokens for older firmware. */
+    { "hpe",        "" },
+    { "lenovo",     "" }
+};
+
 /* Client plugin arguments */
 const char* GUAC_IPMI_CLIENT_ARGS[] = {
     "hostname",
@@ -431,83 +508,6 @@ int guac_ipmi_cipher_provides_confidentiality(int cipher_suite) {
     }
 
 }
-
-/**
- * A single FreeIPMI workaround flag, mapping a user-facing token to the
- * corresponding libipmiconsole (SOL) and libfreeipmi (chassis) flag bits. A
- * chassis bit of 0 indicates the flag has no equivalent in the chassis
- * (out-of-band 2.0) namespace and applies to the SOL session only.
- */
-typedef struct guac_ipmi_workaround_token {
-
-    /**
-     * The user-facing token name identifying this workaround flag.
-     */
-    const char* name;
-
-    /**
-     * The corresponding libipmiconsole (SOL) flag bit
-     * (IPMICONSOLE_WORKAROUND_*).
-     */
-    unsigned int sol_flag;
-
-    /**
-     * The corresponding libfreeipmi (chassis) flag bit
-     * (IPMI_WORKAROUND_FLAGS_OUTOFBAND_2_0_*), or 0 if the flag has no chassis
-     * equivalent.
-     */
-    unsigned int chassis_flag;
-
-} guac_ipmi_workaround_token;
-
-static const guac_ipmi_workaround_token GUAC_IPMI_WORKAROUND_TOKENS[] = {
-    { "authcap",              IPMICONSOLE_WORKAROUND_AUTHENTICATION_CAPABILITIES,     IPMI_WORKAROUND_FLAGS_OUTOFBAND_2_0_AUTHENTICATION_CAPABILITIES },
-    { "intel20",              IPMICONSOLE_WORKAROUND_INTEL_2_0_SESSION,               IPMI_WORKAROUND_FLAGS_OUTOFBAND_2_0_INTEL_2_0_SESSION },
-    { "supermicro20",         IPMICONSOLE_WORKAROUND_SUPERMICRO_2_0_SESSION,          IPMI_WORKAROUND_FLAGS_OUTOFBAND_2_0_SUPERMICRO_2_0_SESSION },
-    { "sun20",                IPMICONSOLE_WORKAROUND_SUN_2_0_SESSION,                 IPMI_WORKAROUND_FLAGS_OUTOFBAND_2_0_SUN_2_0_SESSION },
-    { "opensesspriv",         IPMICONSOLE_WORKAROUND_OPEN_SESSION_PRIVILEGE,          IPMI_WORKAROUND_FLAGS_OUTOFBAND_2_0_OPEN_SESSION_PRIVILEGE },
-    { "integritycheckvalue",  IPMICONSOLE_WORKAROUND_NON_EMPTY_INTEGRITY_CHECK_VALUE, IPMI_WORKAROUND_FLAGS_OUTOFBAND_2_0_NON_EMPTY_INTEGRITY_CHECK_VALUE },
-    { "nochecksumcheck",      IPMICONSOLE_WORKAROUND_NO_CHECKSUM_CHECK,               IPMI_WORKAROUND_FLAGS_OUTOFBAND_2_0_NO_CHECKSUM_CHECK },
-    { "serialalertsdeferred", IPMICONSOLE_WORKAROUND_SERIAL_ALERTS_DEFERRED,          0 },
-    { "solpacketseq",         IPMICONSOLE_WORKAROUND_INCREMENT_SOL_PACKET_SEQUENCE,   0 },
-    { "solpayloadsize",       IPMICONSOLE_WORKAROUND_IGNORE_SOL_PAYLOAD_SIZE,         0 },
-    { "solport",              IPMICONSOLE_WORKAROUND_IGNORE_SOL_PORT,                 0 },
-    { "solstatus",            IPMICONSOLE_WORKAROUND_SKIP_SOL_ACTIVATION_STATUS,      0 },
-    { "channelpayload",       IPMICONSOLE_WORKAROUND_SKIP_CHANNEL_PAYLOAD_SUPPORT,    0 }
-};
-
-/**
- * A vendor preset expanding to a set of individual workaround tokens known to
- * be commonly required for that vendor's BMCs.
- */
-typedef struct guac_ipmi_workaround_preset {
-
-    /**
-     * The user-facing vendor preset name.
-     */
-    const char* name;
-
-    /**
-     * The comma-separated list of individual workaround tokens this preset
-     * expands to.
-     */
-    const char* tokens;
-
-} guac_ipmi_workaround_preset;
-
-static const guac_ipmi_workaround_preset GUAC_IPMI_WORKAROUND_PRESETS[] = {
-    { "none",       "" },
-    { "supermicro", "supermicro20,opensesspriv,integritycheckvalue,solpayloadsize,solport,solstatus" },
-    { "intel",      "intel20,opensesspriv,integritycheckvalue" },
-    { "sun",        "sun20,authcap,opensesspriv,solpayloadsize" },
-    { "dell",       "opensesspriv,solpayloadsize" },
-
-    /* Modern HPE iLO and Lenovo XCC generations generally require no
-     * workarounds; these presets are provided for discoverability and may be
-     * combined with explicit tokens for older firmware. */
-    { "hpe",        "" },
-    { "lenovo",     "" }
-};
 
 /**
  * Applies a single individual workaround flag token (not a preset) to the

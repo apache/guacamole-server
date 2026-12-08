@@ -45,6 +45,88 @@
 #include <unistd.h>
 
 /**
+ * The maximum time to wait for SOL output in a single poll() of the read
+ * loop, in milliseconds. This bounds how long the client thread takes to
+ * notice that the connection is stopping.
+ */
+#define GUAC_IPMI_READ_POLL_TIMEOUT 250
+
+/**
+ * The interval at which the status of a SOL session being established is
+ * checked, in milliseconds.
+ */
+#define GUAC_IPMI_ESTABLISH_POLL_INTERVAL 100
+
+/**
+ * The interval, in milliseconds, at which the client thread checks whether
+ * the connection is stopping while waiting for the hostname to resolve.
+ */
+#define GUAC_IPMI_RESOLVE_INTERVAL 100
+
+/**
+ * The state of one hostname resolution, shared between the client thread and
+ * the detached resolver thread performing it. Whichever of the two finishes
+ * with it last frees it: the resolver if the client thread abandoned it, the
+ * client thread otherwise. The resolver thread touches nothing else, so that
+ * it may safely outlive the connection (the module pin keeps its code
+ * mapped).
+ */
+typedef struct guac_ipmi_resolution {
+
+    /**
+     * Lock guarding every field below.
+     */
+    pthread_mutex_t lock;
+
+    /**
+     * Signalled when the resolver thread has finished.
+     */
+    pthread_cond_t finished_cond;
+
+    /**
+     * The hostname to resolve.
+     */
+    char* hostname;
+
+    /**
+     * The resolved numeric address, valid once finished is set and error is
+     * zero.
+     */
+    char address[NI_MAXHOST];
+
+    /**
+     * Zero if the hostname was resolved, otherwise the getaddrinfo() error
+     * code, valid once finished is set.
+     */
+    int error;
+
+    /**
+     * Whether the resolver thread has finished.
+     */
+    bool finished;
+
+    /**
+     * Whether the client thread stopped waiting, leaving the resolver thread
+     * to free this structure.
+     */
+    bool abandoned;
+
+} guac_ipmi_resolution;
+
+/**
+ * The longest time, in milliseconds, the client thread waits for the owner's
+ * protocol version to become known before deciding whether the owner can be
+ * prompted for credentials.
+ */
+#define GUAC_IPMI_OWNER_VERSION_TIMEOUT 2000
+
+/**
+ * The interval, in milliseconds, at which the owner's protocol version is
+ * checked while waiting for it to become known.
+ */
+#define GUAC_IPMI_OWNER_VERSION_INTERVAL 10
+
+/**
  * Write the entire buffer given to the specified file descriptor, retrying the
  * write automatically if necessary.
  *
@@ -96,19 +178,6 @@ static int __guac_ipmi_write_all(int fd, const char* buffer, int size) {
     return size;
 
 }
-
-/**
- * The maximum time to wait for SOL output in a single poll() of the read
- * loop, in milliseconds. This bounds how long the client thread takes to
- * notice that the connection is stopping.
- */
-#define GUAC_IPMI_READ_POLL_TIMEOUT 250
-
-/**
- * The interval at which the status of a SOL session being established is
- * checked, in milliseconds.
- */
-#define GUAC_IPMI_ESTABLISH_POLL_INTERVAL 100
 
 /**
  * Returns whether the IPMI client thread should stop: either the free handler
@@ -380,62 +449,6 @@ static void* __guac_ipmi_set_owner_requester(guac_user* user, void* data) {
 }
 
 /**
- * The interval, in milliseconds, at which the client thread checks whether
- * the connection is stopping while waiting for the hostname to resolve.
- */
-#define GUAC_IPMI_RESOLVE_INTERVAL 100
-
-/**
- * The state of one hostname resolution, shared between the client thread and
- * the detached resolver thread performing it. Whichever of the two finishes
- * with it last frees it: the resolver if the client thread abandoned it, the
- * client thread otherwise. The resolver thread touches nothing else, so that
- * it may safely outlive the connection (the module pin keeps its code
- * mapped).
- */
-typedef struct guac_ipmi_resolution {
-
-    /**
-     * Lock guarding every field below.
-     */
-    pthread_mutex_t lock;
-
-    /**
-     * Signalled when the resolver thread has finished.
-     */
-    pthread_cond_t finished_cond;
-
-    /**
-     * The hostname to resolve.
-     */
-    char* hostname;
-
-    /**
-     * The resolved numeric address, valid once finished is set and error is
-     * zero.
-     */
-    char address[NI_MAXHOST];
-
-    /**
-     * Zero if the hostname was resolved, otherwise the getaddrinfo() error
-     * code, valid once finished is set.
-     */
-    int error;
-
-    /**
-     * Whether the resolver thread has finished.
-     */
-    bool finished;
-
-    /**
-     * Whether the client thread stopped waiting, leaving the resolver thread
-     * to free this structure.
-     */
-    bool abandoned;
-
-} guac_ipmi_resolution;
-
-/**
  * Frees the given resolution state.
  *
  * @param resolution
@@ -658,19 +671,6 @@ static int __guac_ipmi_resolve_hostname(guac_client* client) {
     return 0;
 
 }
-
-/**
- * The longest time, in milliseconds, the client thread waits for the owner's
- * protocol version to become known before deciding whether the owner can be
- * prompted for credentials.
- */
-#define GUAC_IPMI_OWNER_VERSION_TIMEOUT 2000
-
-/**
- * The interval, in milliseconds, at which the owner's protocol version is
- * checked while waiting for it to become known.
- */
-#define GUAC_IPMI_OWNER_VERSION_INTERVAL 10
 
 /**
  * Callback for guac_client_for_owner() which returns the protocol version of
