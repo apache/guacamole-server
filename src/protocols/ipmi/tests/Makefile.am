@@ -34,6 +34,7 @@ check_PROGRAMS = test_ipmi
 TESTS = $(check_PROGRAMS)
 
 test_ipmi_SOURCES =                \
+    argv/permitted.c               \
     control/feed.c                 \
     control/format_status.c        \
     control/parse_request.c        \

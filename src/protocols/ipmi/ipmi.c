@@ -850,7 +850,7 @@ void* guac_ipmi_client_thread(void* data) {
     }
 
     /* Send current values of exposed arguments to owner only */
-    guac_client_for_owner(client, guac_ipmi_send_current_argv, ipmi_client);
+    guac_client_for_owner(client, guac_ipmi_send_current_argv, NULL);
 
     /* Set up typescript, if requested */
     if (settings->typescript_path != NULL) {

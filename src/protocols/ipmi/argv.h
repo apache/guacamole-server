@@ -20,8 +20,12 @@
 #ifndef GUAC_IPMI_ARGV_H
 #define GUAC_IPMI_ARGV_H
 
+#include "settings.h"
+
 #include <guacamole/argv.h>
 #include <guacamole/user.h>
+
+#include <stdbool.h>
 
 /**
  * The name of the parameter that specifies/updates the color scheme used by
@@ -83,42 +87,51 @@ guac_argv_callback guac_ipmi_argv_callback;
 guac_argv_callback guac_ipmi_argv_credential_callback;
 
 /**
+ * Returns whether a user having the given settings may see and change the
+ * given argument while the connection is running. The arguments which change
+ * the chassis (boot-device, boot-device-persistent and identify-interval) are
+ * withheld from users for whom chassis control is disabled; every other
+ * argument is permitted.
+ *
+ * @param settings
+ *     The settings of the user.
+ *
+ * @param name
+ *     The name of the argument.
+ *
+ * @return
+ *     true if the user may see and change the argument, false otherwise.
+ */
+bool guac_ipmi_argv_is_permitted(const guac_ipmi_settings* settings,
+        const char* name);
+
+/**
+ * Handles an inbound "argv" stream, refusing it for any argument the user
+ * may not change (see guac_ipmi_argv_is_permitted()), and otherwise
+ * deferring to guac_argv_handler(). The Guacamole webapp treats a refused
+ * stream as an argument which cannot be edited, so such an argument stays
+ * out of the user's menu even when another user's change to it is echoed.
+ */
+guac_user_argv_handler guac_ipmi_argv_handler;
+
+/**
  * Sends the current values of all non-sensitive parameters which may be set
- * while the connection is running to the given user. Note that the user
- * receiving these values will not necessarily be able to set new values
- * themselves if their connection is read-only. This function can be used as
- * the callback for guac_client_foreach_user() and guac_client_for_owner()
+ * while the connection is running, and which the given user may see, to the
+ * given user. Note that the user receiving these values will not necessarily
+ * be able to set new values themselves if their connection is read-only.
+ * This function can be used as the callback for guac_client_foreach_user(),
+ * guac_client_foreach_pending_user() and guac_client_for_owner().
  *
  * @param user
  *     The user that should receive the values of all non-sensitive parameters
  *     which may be set while the connection is running.
  *
  * @param data
- *     The guac_ipmi_client instance associated with the current connection.
+ *     Unused.
  *
  * @return
  *     Always NULL.
  */
 void* guac_ipmi_send_current_argv(guac_user* user, void* data);
-
-/**
- * Sends the current values of all non-sensitive parameters which may be set
- * while the connection is running to the users associated with the provided
- * socket. Note that the users receiving these values will not necessarily be
- * able to set new values themselves if their connection is read-only.
- *
- * @param client
- *     The client associated with the users that should receive the values of
- *     all non-sensitive parameters which may be set while the connection is
- *     running.
- *
- * @param socket
- *     The socket to send the arguments to the batch of users along.
- *
- * @return
- *     Always NULL.
- */
-void guac_ipmi_send_current_argv_batch(
-        guac_client* client, guac_socket* socket);
 
 #endif

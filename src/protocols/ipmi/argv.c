@@ -256,13 +256,12 @@ static int guac_ipmi_argv_apply(guac_user* user, const char* name,
     guac_ipmi_client* ipmi_client = (guac_ipmi_client*) client->data;
     guac_terminal* terminal = ipmi_client->term;
 
-    /* A boot device override is a BMC write, refused (and not echoed) for
-     * users who may not control the chassis */
-    bool boot_argument = strcmp(name, GUAC_IPMI_ARGV_BOOT_DEVICE) == 0
-            || strcmp(name, GUAC_IPMI_ARGV_BOOT_DEVICE_PERSISTENT) == 0;
-
+    /* The boot device override and the identify interval change the
+     * chassis, and are refused (and not echoed) for users who may not control
+     * it. guac_ipmi_argv_handler() already refuses their streams; this also
+     * covers any stream opened before that check. */
     guac_ipmi_user* ipmi_user = (guac_ipmi_user*) user->data;
-    if (boot_argument && ipmi_user->settings->disable_power_control) {
+    if (!guac_ipmi_argv_is_permitted(ipmi_user->settings, name)) {
         guac_user_log(user, GUAC_LOG_WARNING, "Ignoring \"%s\": chassis "
                 "control is disabled for this user.", name);
         return GUAC_IPMI_ARGV_REFUSED;
@@ -429,28 +428,46 @@ int guac_ipmi_argv_credential_callback(guac_user* user,
 
 }
 
-void* guac_ipmi_send_current_argv(guac_user* user, void* data) {
+bool guac_ipmi_argv_is_permitted(const guac_ipmi_settings* settings,
+        const char* name) {
 
-    /* Defer to the batch handler, using the user's socket to send the data */
-    guac_ipmi_send_current_argv_batch(user->client, user->socket);
+    bool chassis_argument = strcmp(name, GUAC_IPMI_ARGV_BOOT_DEVICE) == 0
+            || strcmp(name, GUAC_IPMI_ARGV_BOOT_DEVICE_PERSISTENT) == 0
+            || strcmp(name, GUAC_IPMI_ARGV_IDENTIFY_INTERVAL) == 0;
 
-    return NULL;
+    return !(chassis_argument && settings->disable_power_control);
 
 }
 
-void guac_ipmi_send_current_argv_batch(
-        guac_client* client, guac_socket* socket) {
+int guac_ipmi_argv_handler(guac_user* user, guac_stream* stream,
+        char* mimetype, char* name) {
 
+    guac_ipmi_user* ipmi_user = (guac_ipmi_user*) user->data;
+    if (!guac_ipmi_argv_is_permitted(ipmi_user->settings, name)) {
+        guac_protocol_send_ack(user->socket, stream, "Chassis control is "
+                "disabled for this user.", GUAC_PROTOCOL_STATUS_CLIENT_FORBIDDEN);
+        guac_socket_flush(user->socket);
+        return 0;
+    }
+
+    return guac_argv_handler(user, stream, mimetype, name);
+
+}
+
+void* guac_ipmi_send_current_argv(guac_user* user, void* data) {
+
+    guac_client* client = user->client;
     guac_ipmi_client* ipmi_client = (guac_ipmi_client*) client->data;
     guac_terminal* terminal = ipmi_client->term;
+    guac_socket* socket = user->socket;
 
     /* Send current color scheme */
-    guac_client_stream_argv(client, socket, "text/plain",
+    guac_user_stream_argv(user, socket, "text/plain",
             GUAC_IPMI_ARGV_COLOR_SCHEME,
             guac_terminal_get_color_scheme(terminal));
 
     /* Send current font name */
-    guac_client_stream_argv(client, socket, "text/plain",
+    guac_user_stream_argv(user, socket, "text/plain",
             GUAC_IPMI_ARGV_FONT_NAME,
             guac_terminal_get_font_name(terminal));
 
@@ -458,7 +475,7 @@ void guac_ipmi_send_current_argv_batch(
     char font_size[64];
     snprintf(font_size, sizeof(font_size), "%i",
             guac_terminal_get_font_size(terminal));
-    guac_client_stream_argv(client, socket, "text/plain",
+    guac_user_stream_argv(user, socket, "text/plain",
             GUAC_IPMI_ARGV_FONT_SIZE, font_size);
 
     /* Boot device persistence is announced before the boot device: the
@@ -471,11 +488,22 @@ void guac_ipmi_send_current_argv_batch(
         GUAC_IPMI_ARGV_IDENTIFY_INTERVAL
     };
 
+    /* The chassis arguments are withheld from users who may not change
+     * them, so that they never appear in those users' menus */
+    guac_ipmi_user* ipmi_user = (guac_ipmi_user*) user->data;
     for (int i = 0; i < (int) (sizeof(names) / sizeof(names[0])); i++) {
+
+        if (ipmi_user == NULL
+                || !guac_ipmi_argv_is_permitted(ipmi_user->settings, names[i]))
+            continue;
+
         char value[64];
         guac_ipmi_argv_current_value(client, names[i], value, sizeof(value));
-        guac_client_stream_argv(client, socket, "text/plain", names[i],
-                value);
+        guac_user_stream_argv(user, socket, "text/plain", names[i], value);
+
     }
+
+    guac_socket_flush(socket);
+    return NULL;
 
 }

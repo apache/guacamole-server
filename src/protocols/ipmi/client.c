@@ -64,8 +64,11 @@ static int guac_ipmi_join_pending_handler(guac_client* client) {
     if (ipmi_client->term != NULL) {
         guac_socket* broadcast_socket = client->pending_socket;
         guac_terminal_sync_users(ipmi_client->term, client, broadcast_socket);
-        guac_ipmi_send_current_argv_batch(client, broadcast_socket);
         guac_socket_flush(broadcast_socket);
+
+        /* Each user is sent only the arguments they may change */
+        guac_client_foreach_pending_user(client, guac_ipmi_send_current_argv,
+                NULL);
     }
 
     /* Resend the chassis state, in case it changed while they joined */
