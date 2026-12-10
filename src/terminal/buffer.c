@@ -355,6 +355,11 @@ void guac_terminal_buffer_copy_columns(guac_terminal_buffer* buffer, int row,
     guac_terminal_buffer_row_expand(buffer_row, end_column + offset + 1, &buffer->default_character);
     GUAC_ASSERT(buffer_row->length >= end_column + offset + 1);
 
+    /* Ignore operations for which no source column has a destination within
+     * the row */
+    if (offset >= buffer_row->length || -offset >= buffer_row->length)
+        return;
+
     /* Fit relevant extents of operation within bounds (NOTE: Because this
      * operation is relative and represents the destination with an offset,
      * there's no need to recalculate the destination region - the offset
