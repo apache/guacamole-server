@@ -114,7 +114,8 @@ int guac_telnet_client_free_handler(guac_client* client) {
         guac_recording_free(telnet_client->recording);
 
     /* Kill terminal */
-    guac_terminal_free(telnet_client->term);
+    if (telnet_client->term != NULL)
+        guac_terminal_free(telnet_client->term);
 
     /* Wait for and free telnet session, if connected */
     if (telnet_client->telnet != NULL) {

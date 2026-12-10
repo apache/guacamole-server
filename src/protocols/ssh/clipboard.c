@@ -28,9 +28,14 @@
 int guac_ssh_clipboard_handler(guac_user* user, guac_stream* stream,
         char* mimetype) {
 
-    /* Clear clipboard and prepare for new data */
     guac_client* client = user->client;
     guac_ssh_client* ssh_client = (guac_ssh_client*) client->data;
+
+    /* Skip if terminal not yet ready */
+    if (ssh_client->term == NULL)
+        return 0;
+
+    /* Clear clipboard and prepare for new data */
     guac_terminal_clipboard_reset(ssh_client->term, mimetype);
 
     /* Set handlers for clipboard stream */
@@ -43,9 +48,14 @@ int guac_ssh_clipboard_handler(guac_user* user, guac_stream* stream,
 int guac_ssh_clipboard_blob_handler(guac_user* user, guac_stream* stream,
         void* data, int length) {
 
-    /* Append new data */
     guac_client* client = user->client;
     guac_ssh_client* ssh_client = (guac_ssh_client*) client->data;
+
+    /* Skip if terminal not yet ready */
+    if (ssh_client->term == NULL)
+        return 0;
+
+    /* Append new data */
     guac_terminal_clipboard_append(ssh_client->term, data, length);
 
     return 0;
