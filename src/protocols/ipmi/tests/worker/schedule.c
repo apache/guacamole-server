@@ -163,9 +163,10 @@ void test_schedule__cycle_seen_off(void) {
 }
 
 /**
- * Verifies that a cycle never read as off settles on whatever is read when
- * the time allowed runs out, and that the last read is clamped to that
- * deadline.
+ * Verifies that a cycle never read as off is reported as not confirmed when
+ * the time allowed runs out, rather than settling on the "on" read then, that
+ * the last read is clamped to that deadline, and that periodic reads resume
+ * afterwards.
  */
 void test_schedule__deadline(void) {
 
@@ -181,6 +182,47 @@ void test_schedule__deadline(void) {
         CU_ASSERT_EQUAL(due(&s), next[i]);
     }
 
+    CU_ASSERT_EQUAL(read_at(&s, 30, GUAC_IPMI_POWER_STATE_ON),
+            GUAC_IPMI_POWER_REPORT_UNCONFIRMED);
+    CU_ASSERT_EQUAL(s.settle_action, GUAC_IPMI_POWER_NONE);
+    CU_ASSERT_EQUAL(due(&s), 60);
+
+    /* The next periodic read announces the real state */
+    CU_ASSERT_EQUAL(read_at(&s, 60, GUAC_IPMI_POWER_STATE_ON),
+            GUAC_IPMI_POWER_REPORT_STATE);
+
+}
+
+/**
+ * Verifies that actions other than a cycle which never reach their expected
+ * state are also reported as not confirmed when the time allowed runs out,
+ * including when the last read fails, while an action whose expected state
+ * is read at the deadline settles normally.
+ */
+void test_schedule__deadline_unconfirmed(void) {
+
+    /* Power off, still read as on at the deadline */
+    guac_ipmi_schedule s = schedule_with(30);
+    action_at(&s, 0, GUAC_IPMI_POWER_OFF);
+    CU_ASSERT_EQUAL(read_at(&s, 23, GUAC_IPMI_POWER_STATE_ON),
+            GUAC_IPMI_POWER_REPORT_CHECKED);
+    CU_ASSERT_EQUAL(read_at(&s, 30, GUAC_IPMI_POWER_STATE_ON),
+            GUAC_IPMI_POWER_REPORT_UNCONFIRMED);
+    CU_ASSERT_EQUAL(s.settle_action, GUAC_IPMI_POWER_NONE);
+
+    /* Soft shutdown, with the last read failing at its longer deadline */
+    s = schedule_with(30);
+    action_at(&s, 0, GUAC_IPMI_POWER_SOFT_SHUTDOWN);
+    CU_ASSERT_EQUAL(read_at(&s, 30, GUAC_IPMI_POWER_STATE_ON),
+            GUAC_IPMI_POWER_REPORT_CHECKED);
+    CU_ASSERT_EQUAL(read_at(&s, GUAC_IPMI_SETTLE_SOFT_SHUTDOWN_WINDOW,
+                GUAC_IPMI_POWER_STATE_UNKNOWN),
+            GUAC_IPMI_POWER_REPORT_UNCONFIRMED);
+    CU_ASSERT_EQUAL(s.settle_action, GUAC_IPMI_POWER_NONE);
+
+    /* Power on, read as on exactly at the deadline */
+    s = schedule_with(30);
+    action_at(&s, 0, GUAC_IPMI_POWER_ON);
     CU_ASSERT_EQUAL(read_at(&s, 30, GUAC_IPMI_POWER_STATE_ON),
             GUAC_IPMI_POWER_REPORT_STATE);
     CU_ASSERT_EQUAL(s.settle_action, GUAC_IPMI_POWER_NONE);

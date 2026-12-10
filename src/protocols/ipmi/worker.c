@@ -348,12 +348,18 @@ guac_ipmi_power_report guac_ipmi_schedule_update(guac_ipmi_schedule* schedule,
     if (power == GUAC_IPMI_POWER_STATE_OFF)
         schedule->settle_seen_off = true;
 
-    /* Announce what was read once the action has settled or the time allowed
-     * has run out */
-    if (guac_ipmi_settle_reached(action, power, schedule->settle_seen_off)
-            || !guac_ipmi_worker_before(now, &schedule->settle_deadline)) {
+    /* Announce what was read once the action has settled */
+    if (guac_ipmi_settle_reached(action, power, schedule->settle_seen_off)) {
         schedule->settle_action = GUAC_IPMI_POWER_NONE;
         return GUAC_IPMI_POWER_REPORT_STATE;
+    }
+
+    /* Once the time allowed has run out, the state read may still be one the
+     * chassis is passing through, so it is not announced; periodic reads
+     * fill in the real state */
+    if (!guac_ipmi_worker_before(now, &schedule->settle_deadline)) {
+        schedule->settle_action = GUAC_IPMI_POWER_NONE;
+        return GUAC_IPMI_POWER_REPORT_UNCONFIRMED;
     }
 
     /* Read again later, no later than the deadline, so that the last read
@@ -826,6 +832,12 @@ static void guac_ipmi_worker_deliver(guac_ipmi_worker* worker,
 
         case GUAC_IPMI_POWER_REPORT_CHECKED:
             guac_ipmi_status_set_checked(client);
+            break;
+
+        case GUAC_IPMI_POWER_REPORT_UNCONFIRMED:
+            guac_ipmi_status_set_power(client, GUAC_IPMI_POWER_STATE_UNKNOWN);
+            guac_ipmi_status_broadcast_result(client, GUAC_IPMI_RESULT_ERROR,
+                    "Power action not confirmed.");
             break;
 
         default:

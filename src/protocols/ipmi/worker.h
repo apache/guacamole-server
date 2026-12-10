@@ -320,7 +320,15 @@ typedef enum guac_ipmi_power_report {
      * The power state was read while a power action is still being followed:
      * only the fact that a read succeeded is announced ("checked").
      */
-    GUAC_IPMI_POWER_REPORT_CHECKED
+    GUAC_IPMI_POWER_REPORT_CHECKED,
+
+    /**
+     * The time allowed for the power action being followed ran out before
+     * its expected state was read: the power state is announced as unknown
+     * ("power unknown"), along with a result telling every user that the
+     * action was not confirmed.
+     */
+    GUAC_IPMI_POWER_REPORT_UNCONFIRMED
 
 } guac_ipmi_power_report;
 
@@ -555,9 +563,12 @@ bool guac_ipmi_schedule_due(const guac_ipmi_schedule* schedule,
  * Updates the given schedule after a job, and returns what the job tells
  * every user about the power state. A successful power action starts
  * following its effect. A read made while an action is followed ends it once
- * guac_ipmi_settle_reached() is satisfied or the time allowed has run out,
- * and is otherwise announced only as a successful read, so that a passing
- * state is never announced as the final one. Every read pushes the next
+ * guac_ipmi_settle_reached() is satisfied, announcing the state read, or once
+ * the time allowed has run out, announcing that the action was not
+ * confirmed (the state read is not announced, as it may be a state the
+ * chassis is passing through). Any other read made while an action is
+ * followed is announced only as a successful read, so that a passing state
+ * is never announced as the final one. Every read pushes the next
  * periodic read back by the current poll delay, which doubles after each
  * failed read (up to GUAC_IPMI_MAX_POLL_DELAY, or the status interval if
  * longer) and returns to the status interval after a successful one.
