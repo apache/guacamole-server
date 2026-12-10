@@ -17,9 +17,6 @@
  * under the License.
  */
 
-/* Required for dladdr() and Dl_info */
-#define _GNU_SOURCE
-
 #include "argv.h"
 #include "client.h"
 #include "control.h"
