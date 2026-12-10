@@ -64,4 +64,3 @@ void test_permitted__power_control(void) {
     CU_ASSERT_TRUE(guac_ipmi_argv_is_permitted(&settings, "font-size"));
 
 }
-
