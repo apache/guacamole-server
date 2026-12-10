@@ -357,15 +357,24 @@ typedef struct guac_ipmi_settings {
     int status_interval;
 
     /**
-     * The username to authenticate with, if any. NULL if unspecified (the BMC
-     * default / null username is used).
+     * The username to authenticate with, if any. NULL if unspecified. A blank
+     * username (NULL or empty) selects the IPMI null user, and is accepted
+     * only if allow_anonymous is set.
      */
     char* username;
 
     /**
-     * The password to authenticate with, if any. NULL if unspecified.
+     * The password to authenticate with, if any. NULL if unspecified. A blank
+     * password (NULL or empty) is accepted only if allow_anonymous is set.
      */
     char* password;
+
+    /**
+     * Whether the connection may authenticate with a blank username and/or
+     * password (the IPMI null user and/or an empty password). If false, blank
+     * credentials are prompted for or the connection is refused.
+     */
+    bool allow_anonymous;
 
     /**
      * The BMC key (K_g) for two-key authentication, if any. NULL if
@@ -617,6 +626,21 @@ void guac_ipmi_settings_free(guac_ipmi_settings* settings);
  *     Non-zero if the cipher suite encrypts the payload, zero otherwise.
  */
 int guac_ipmi_cipher_provides_confidentiality(int cipher_suite);
+
+/**
+ * Returns whether the given settings carry the credentials needed to open an
+ * IPMI session: a username and a password which are both non-empty, unless
+ * anonymous access is allowed, in which case blank values (NULL or empty) are
+ * accepted as the IPMI null user and an empty password.
+ *
+ * @param settings
+ *     The settings whose credentials should be checked.
+ *
+ * @return
+ *     true if the credentials may be used as they are, false if a blank
+ *     username or password must be supplied before connecting.
+ */
+bool guac_ipmi_credentials_complete(const guac_ipmi_settings* settings);
 
 /**
  * NULL-terminated array of accepted client args.

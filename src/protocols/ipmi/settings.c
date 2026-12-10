@@ -118,6 +118,7 @@ const char* GUAC_IPMI_CLIENT_ARGS[] = {
     "timeout",
     "username",
     "password",
+    "allow-anonymous",
     "k-g",
     "privilege-level",
     "cipher-suite",
@@ -179,6 +180,13 @@ enum IPMI_ARGS_IDX {
      * The password to authenticate with. Optional.
      */
     IDX_PASSWORD,
+
+    /**
+     * "true" if a blank username and/or password (the IPMI null user and/or
+     * an empty password) may be used to authenticate, "false" or blank if
+     * blank credentials must be prompted for or the connection refused.
+     */
+    IDX_ALLOW_ANONYMOUS,
 
     /**
      * The BMC key (K_g) for two-key authentication. Optional.
@@ -518,6 +526,16 @@ int guac_ipmi_cipher_provides_confidentiality(int cipher_suite) {
 
 }
 
+bool guac_ipmi_credentials_complete(const guac_ipmi_settings* settings) {
+
+    if (settings->allow_anonymous)
+        return true;
+
+    return settings->username != NULL && *settings->username != '\0'
+        && settings->password != NULL && *settings->password != '\0';
+
+}
+
 /**
  * Applies a single individual workaround flag token (not a preset) to the
  * given SOL and chassis masks.
@@ -808,6 +826,10 @@ guac_ipmi_settings* guac_ipmi_parse_args(guac_user* user,
     settings->password =
         guac_user_parse_args_string(user, GUAC_IPMI_CLIENT_ARGS, argv,
                 IDX_PASSWORD, NULL);
+
+    settings->allow_anonymous =
+        guac_user_parse_args_boolean(user, GUAC_IPMI_CLIENT_ARGS, argv,
+                IDX_ALLOW_ANONYMOUS, false);
 
     /* Read the BMC key (K_g), decoding a "0x..." value as a raw byte string so
      * that binary keys containing NUL bytes are preserved. */

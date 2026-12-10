@@ -20,6 +20,7 @@
 #include "argv.h"
 #include "control.h"
 #include "ipmi.h"
+#include "settings.h"
 #include "terminal/terminal.h"
 
 #include <guacamole/client.h>
@@ -696,35 +697,37 @@ static void* __guac_ipmi_owner_version(guac_user* user, void* data) {
 }
 
 /**
- * Prompts the owner for a missing username and/or password with a "required"
- * instruction, if the owner supports it and can answer it, and waits until
- * the values arrive or the connection begins stopping. If the owner cannot be
- * prompted, the missing values stay blank, as configured. If the prompt ends
- * without the owner supplying every value (libguac also ends it when another
- * user sends a value, which is refused), the connection is aborted rather
- * than continuing with blank credentials.
+ * Ensures the connection has the credentials it needs before anything touches
+ * the BMC. If anonymous access is allowed, or both the username and password
+ * are non-empty, the connection continues as configured. Otherwise the owner
+ * is prompted for each blank (missing or empty) value with a "required"
+ * instruction, and the wait lasts until the values arrive or the connection
+ * begins stopping. The connection is aborted as unauthorized if the owner
+ * cannot be prompted (a read-only owner, or a client without "required"
+ * support), or if the prompt ends without the owner supplying a non-empty
+ * value for each (libguac also ends it when another user sends a value, which
+ * is refused).
  *
  * @param client
- *     The client whose credentials may be missing.
+ *     The client whose credentials may be blank.
  *
  * @return
  *     Zero if the connection should continue, non-zero if it began stopping
- *     while waiting or was aborted because the owner did not supply the
- *     credentials.
+ *     while waiting or was aborted because the credentials were not
+ *     supplied.
  */
 static int __guac_ipmi_prompt_credentials(guac_client* client) {
 
     guac_ipmi_client* ipmi_client = (guac_ipmi_client*) client->data;
     guac_ipmi_settings* settings = ipmi_client->settings;
 
-    /* A read-only owner has no argv handler, so could never answer */
-    if (settings->read_only
-            || (settings->username != NULL && settings->password != NULL))
+    if (guac_ipmi_credentials_complete(settings))
         return 0;
 
     /* libguac records the owner's protocol version only after the join
      * handler (which started this thread) returns, so wait briefly for it
-     * before asking whether the owner supports "required" */
+     * before asking whether the owner supports "required". This also lets
+     * the owner finish joining, so that an abort below reaches it. */
     for (int waited = 0; waited < GUAC_IPMI_OWNER_VERSION_TIMEOUT;
             waited += GUAC_IPMI_OWNER_VERSION_INTERVAL) {
 
@@ -740,20 +743,32 @@ static int __guac_ipmi_prompt_credentials(guac_client* client) {
 
     }
 
-    if (!guac_client_owner_supports_required(client))
-        return 0;
+    /* A read-only owner has no argv handler, so could never answer */
+    if (settings->read_only) {
+        guac_client_abort(client, GUAC_PROTOCOL_STATUS_CLIENT_UNAUTHORIZED,
+                "A username and password are required, and a read-only "
+                "connection owner cannot be prompted for them.");
+        return 1;
+    }
+
+    if (!guac_client_owner_supports_required(client)) {
+        guac_client_abort(client, GUAC_PROTOCOL_STATUS_CLIENT_UNAUTHORIZED,
+                "A username and password are required, and the connection "
+                "owner's client cannot be prompted for them.");
+        return 1;
+    }
 
     const char* params[3] = { NULL };
     int count = 0;
 
-    if (settings->username == NULL) {
+    if (settings->username == NULL || *settings->username == '\0') {
         guac_argv_register(GUAC_IPMI_ARGV_USERNAME,
                 guac_ipmi_argv_credential_callback, NULL,
                 GUAC_ARGV_OPTION_ONCE);
         params[count++] = GUAC_IPMI_ARGV_USERNAME;
     }
 
-    if (settings->password == NULL) {
+    if (settings->password == NULL || *settings->password == '\0') {
         guac_argv_register(GUAC_IPMI_ARGV_PASSWORD,
                 guac_ipmi_argv_credential_callback, NULL,
                 GUAC_ARGV_OPTION_ONCE);
@@ -768,11 +783,13 @@ static int __guac_ipmi_prompt_credentials(guac_client* client) {
     if (guac_argv_await(params))
         return 1;
 
-    /* libguac counts a refused value as received, so a value sent by any
-     * user other than the owner ends the wait with the setting still unset */
-    if (settings->username == NULL || settings->password == NULL) {
+    /* An empty answer counts as missing. libguac also counts a refused value
+     * as received, so a value sent by any user other than the owner ends the
+     * wait with the setting still unset. */
+    if (!guac_ipmi_credentials_complete(settings)) {
         guac_client_abort(client, GUAC_PROTOCOL_STATUS_CLIENT_UNAUTHORIZED,
-                "Credentials were not supplied by the connection owner.");
+                "A username and password were not supplied by the "
+                "connection owner.");
         return 1;
     }
 
@@ -792,8 +809,8 @@ void* guac_ipmi_client_thread(void* data) {
 
     /* Obtain any missing credentials before anything touches the BMC */
     if (__guac_ipmi_prompt_credentials(client)) {
-        guac_client_log(client, GUAC_LOG_DEBUG, "Connection stopped while "
-                "waiting for credentials.");
+        guac_client_log(client, GUAC_LOG_DEBUG, "Connection stopped before "
+                "credentials were obtained.");
         return NULL;
     }
 
