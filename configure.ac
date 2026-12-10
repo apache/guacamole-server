@@ -853,6 +853,13 @@ then
     freerdp_version="(3.x)"
     have_freerdp=yes
     PKG_CHECK_MODULES([RDP], [freerdp3 freerdp-client3 winpr3],
+                      [# FreeRDP 3.x headers reference their own deprecated
+                       # members (pVerifyCertificate, codecs_free, etc.).
+                       # Treat them as system headers so warnings originating
+                       # within them do not fail the build or the configure
+                       # probes under -Werror. Deprecated usage within
+                       # Guacamole's own code is still diagnosed.
+                       RDP_CFLAGS=`echo "${RDP_CFLAGS}" | sed 's/\(^\| \)-I/\1-isystem /g'`]
                       [CPPFLAGS="${RDP_CFLAGS} -Werror $CPPFLAGS"]
                       [AS_IF([test "x${FREERDP_PLUGIN_DIR}" = "x"],
                              [FREERDP_PLUGIN_DIR="`$PKG_CONFIG --variable=libdir freerdp3`/freerdp3"])],
@@ -863,13 +870,6 @@ then
   --------------------------------------------])
                        freerdp_version=
                        have_freerdp=no])
-fi
-
-# FreeRDP 3.x headers themselves reference deprecated types and functions.
-if test "x${freerdp_version}" = "x(3.x)"
-then
-    RDP_CFLAGS="$RDP_CFLAGS -Wno-deprecated-declarations"
-    CPPFLAGS="$CPPFLAGS -Wno-deprecated-declarations"
 fi
 
 # Available color conversion functions
