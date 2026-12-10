@@ -26,6 +26,7 @@
 #include <freerdp/event.h>
 #include <freerdp/freerdp.h>
 #include <freerdp/rail.h>
+#include <freerdp/version.h>
 #include <freerdp/window.h>
 #include <guacamole/client.h>
 #include <guacamole/mem.h>
@@ -36,13 +37,27 @@
 #include <string.h>
 
 /**
+ * The build number to send within the client Handshake PDU, if the Handshake
+ * PDU must be sent by Guacamole. This is the same value (0x1DB0, Windows 7
+ * SP1) that FreeRDP itself has historically sent within its own Handshake PDU.
+ */
+#define GUAC_RDP_RAIL_CLIENT_BUILD_NUMBER 0x00001DB0
+
+/**
  * Completes initialization of the RemoteApp session, responding to the server
  * handshake, sending client status and system parameters, and executing the
  * desired RemoteApp command. This is accomplished using the Handshake PDU,
  * Client Information PDU, one or more Client System Parameters Update PDUs,
  * and the Client Execute PDU respectively. These PDUs MUST be sent for the
  * desired RemoteApp to run, and MUST NOT be sent until after a Handshake or
- * HandshakeEx PDU has been received. See:
+ * HandshakeEx PDU has been received.
+ *
+ * Up through FreeRDP 3.26, FreeRDP sends the client Handshake PDU on its own
+ * before invoking the ServerHandshake/ServerHandshakeEx callbacks. As of
+ * FreeRDP 3.27, that reply is left to the callbacks when custom callbacks
+ * have been registered, as is the case here, so the Handshake PDU is sent
+ * from this function for those versions. If the Handshake PDU is never sent,
+ * the RDP server eventually terminates the RemoteApp session. See:
  *
  * https://docs.microsoft.com/en-us/openspecs/windows_protocols/ms-rdperp/cec4eb83-b304-43c9-8378-b5b8f5e7082a (Handshake PDU)
  * https://docs.microsoft.com/en-us/openspecs/windows_protocols/ms-rdperp/743e782d-f59b-40b5-a0f3-adc74e68a2ff (Client Information PDU)
@@ -63,6 +78,22 @@ static UINT guac_rdp_rail_complete_handshake(RailClientContext* rail) {
 
     guac_client* client = (guac_client*) rail->custom;
     guac_rdp_client* rdp_client = (guac_rdp_client*) client->data;
+
+#if (FREERDP_VERSION_MAJOR > 3) \
+    || (FREERDP_VERSION_MAJOR == 3 && FREERDP_VERSION_MINOR >= 27)
+    RAIL_HANDSHAKE_ORDER handshake = {
+        .buildNumber = GUAC_RDP_RAIL_CLIENT_BUILD_NUMBER
+    };
+
+    /* Reply to the server handshake (FreeRDP 3.27+ no longer sends this) */
+    guac_client_log(client, GUAC_LOG_TRACE, "Sending RAIL client handshake.");
+    pthread_mutex_lock(&(rdp_client->message_lock));
+    status = rail->ClientHandshake(rail, &handshake);
+    pthread_mutex_unlock(&(rdp_client->message_lock));
+
+    if (status != CHANNEL_RC_OK)
+        return status;
+#endif
 
     RAIL_CLIENT_STATUS_ORDER client_status = {
         .flags =
