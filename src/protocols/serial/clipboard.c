@@ -31,6 +31,11 @@ int guac_serial_clipboard_handler(guac_user* user, guac_stream* stream,
     /* Clear clipboard and prepare for new data */
     guac_client* client = user->client;
     guac_serial_client* serial_client = (guac_serial_client*) client->data;
+
+    /* Skip if terminal not yet ready */
+    if (serial_client->term == NULL)
+        return 0;
+
     guac_terminal_clipboard_reset(serial_client->term, mimetype);
 
     /* Set handlers for clipboard stream */
@@ -50,6 +55,10 @@ int guac_serial_clipboard_blob_handler(guac_user* user, guac_stream* stream,
 
     guac_client* client = user->client;
     guac_serial_client* serial_client = (guac_serial_client*) client->data;
+
+    /* Skip if terminal not yet ready */
+    if (serial_client->term == NULL)
+        return 0;
 
     /* Report clipboard blob within recording */
     if (serial_client->recording != NULL)

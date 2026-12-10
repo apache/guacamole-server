@@ -101,7 +101,8 @@ int guac_telnet_user_leave_handler(guac_user* user) {
         (guac_telnet_client*) user->client->data;
 
     /* Remove the user from the terminal */
-    guac_terminal_remove_user(telnet_client->term, user);
+    if (telnet_client->term != NULL)
+        guac_terminal_remove_user(telnet_client->term, user);
 
     /* Free settings if not owner (owner settings will be freed with client) */
     if (!user->owner) {
