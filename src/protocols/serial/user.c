@@ -102,7 +102,8 @@ int guac_serial_user_leave_handler(guac_user* user) {
         (guac_serial_client*) user->client->data;
 
     /* Remove the user from the terminal */
-    guac_terminal_remove_user(serial_client->term, user);
+    if (serial_client->term != NULL)
+        guac_terminal_remove_user(serial_client->term, user);
 
     /* Free settings if not owner (owner settings will be freed with client) */
     if (!user->owner) {

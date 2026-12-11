@@ -242,6 +242,10 @@ int guac_serial_pipe_handler(guac_user* user, guac_stream* stream,
     guac_client* client = user->client;
     guac_serial_client* serial_client = (guac_serial_client*) client->data;
 
+    /* Skip if terminal not yet ready */
+    if (serial_client->term == NULL)
+        return 0;
+
     /* Redirect STDIN if pipe has required name */
     if (strcmp(name, GUAC_SERIAL_STDIN_PIPE_NAME) == 0) {
         guac_terminal_send_stream(serial_client->term, user, stream);
