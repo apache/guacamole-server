@@ -35,6 +35,7 @@ DIST_SUBDIRS =               \
     src/guacenc              \
     src/guaclog              \
     src/pulse                \
+    src/protocols/ipmi       \
     src/protocols/kubernetes \
     src/protocols/rdp        \
     src/protocols/serial     \
@@ -81,6 +82,10 @@ endif
 
 if ENABLE_TELNET
 SUBDIRS += src/protocols/telnet
+endif
+
+if ENABLE_IPMI
+SUBDIRS += src/protocols/ipmi
 endif
 
 if ENABLE_VNC
