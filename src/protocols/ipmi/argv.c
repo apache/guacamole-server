@@ -146,14 +146,14 @@ static int guac_ipmi_argv_set_boot_device(guac_user* user,
     switch (submitted) {
 
         case GUAC_IPMI_SUBMIT_BUSY:
-            guac_ipmi_status_send_result(user, NULL, GUAC_IPMI_RESULT_BUSY,
-                    "Another operation is already in progress; the boot "
+            guac_ipmi_status_send_result(user, GUAC_IPMI_RESULT_ID_BOOT,
+                    GUAC_IPMI_RESULT_BUSY, "Another operation is already in progress; the boot "
                     "device override was not changed.");
             return GUAC_IPMI_ARGV_REFUSED;
 
         case GUAC_IPMI_SUBMIT_STOPPED:
-            guac_ipmi_status_send_result(user, NULL, GUAC_IPMI_RESULT_ERROR,
-                    "The connection is closing.");
+            guac_ipmi_status_send_result(user, GUAC_IPMI_RESULT_ID_BOOT,
+                    GUAC_IPMI_RESULT_ERROR, "The connection is closing.");
             return GUAC_IPMI_ARGV_REFUSED;
 
         /* A worker which is not started yet applies the stored value as part

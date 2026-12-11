@@ -176,10 +176,12 @@ void test_parse_request__unexpected_argument(void) {
 }
 
 /**
- * Verifies that ids containing characters outside ALPHA / DIGIT / "-", or
- * longer than 16 characters, are refused.
+ * Verifies that ids containing characters outside ALPHA / DIGIT / "-", longer
+ * than 16 characters, or equal to the id reserved for boot device override
+ * results, are refused.
  */
 void test_parse_request__bad_id(void) {
+    test_parse_malformed("boot power-on");
     test_parse_malformed("c_1 power-on");
     test_parse_malformed("c.1 power-on");
     test_parse_malformed("c\t1 power-on");

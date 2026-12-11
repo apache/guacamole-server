@@ -836,8 +836,8 @@ static void guac_ipmi_worker_deliver(guac_ipmi_worker* worker,
 
         case GUAC_IPMI_POWER_REPORT_UNCONFIRMED:
             guac_ipmi_status_set_power(client, GUAC_IPMI_POWER_STATE_UNKNOWN);
-            guac_ipmi_status_broadcast_result(client, GUAC_IPMI_RESULT_ERROR,
-                    "Power action not confirmed.");
+            guac_ipmi_status_broadcast_result(client, NULL,
+                    GUAC_IPMI_RESULT_ERROR, "Power action not confirmed.");
             break;
 
         default:
@@ -846,7 +846,7 @@ static void guac_ipmi_worker_deliver(guac_ipmi_worker* worker,
     }
 
     /* A boot device override is set through argv, which has no request id,
-     * so its result goes to everyone */
+     * so its result goes to everyone, with the id reserved for it */
     if (job->type == GUAC_IPMI_JOB_BOOT) {
         bool ok = (outcome->status == 0);
         const char* text;
@@ -856,7 +856,7 @@ static void guac_ipmi_worker_deliver(guac_ipmi_worker* worker,
         else
             text = ok ? "Boot device override applied."
                       : "Unable to apply boot device override.";
-        guac_ipmi_status_broadcast_result(client,
+        guac_ipmi_status_broadcast_result(client, GUAC_IPMI_RESULT_ID_BOOT,
                 ok ? GUAC_IPMI_RESULT_OK : GUAC_IPMI_RESULT_ERROR, text);
         return;
     }

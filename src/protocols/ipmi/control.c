@@ -161,13 +161,18 @@ guac_ipmi_request_status guac_ipmi_control_parse_request(const char* line,
     if (strlen(line) > GUAC_IPMI_CONTROL_LINE_LENGTH)
         return GUAC_IPMI_REQUEST_MALFORMED;
 
-    /* id = 1*16 ( ALPHA / DIGIT / "-" ) */
+    /* id = 1*16 ( ALPHA / DIGIT / "-" ), except the reserved "boot" */
     size_t length = 0;
     while (isalnum((unsigned char) line[length]) || line[length] == '-')
         length++;
 
     if (length == 0 || length > GUAC_IPMI_CONTROL_ID_LENGTH
             || length + 1 > id_len || line[length] != ' ')
+        return GUAC_IPMI_REQUEST_MALFORMED;
+
+    /* The id of boot device override results cannot name a request */
+    if (length == strlen(GUAC_IPMI_RESULT_ID_BOOT)
+            && strncmp(line, GUAC_IPMI_RESULT_ID_BOOT, length) == 0)
         return GUAC_IPMI_REQUEST_MALFORMED;
 
     /* action, up to the end of the line or the space before an argument */
@@ -728,11 +733,11 @@ void guac_ipmi_status_set_identify(guac_client* client, int seconds) {
 
 }
 
-void guac_ipmi_status_broadcast_result(guac_client* client,
+void guac_ipmi_status_broadcast_result(guac_client* client, const char* id,
         guac_ipmi_result_status status, const char* text) {
 
     char line[GUAC_IPMI_STATUS_LINE_LENGTH];
-    guac_ipmi_status_format_result(line, sizeof(line), NULL, status, text);
+    guac_ipmi_status_format_result(line, sizeof(line), id, status, text);
     guac_ipmi_status_broadcast(client, line);
 
 }

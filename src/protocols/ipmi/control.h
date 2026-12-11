@@ -86,6 +86,13 @@
 #define GUAC_IPMI_CONTROL_ID_LENGTH 16
 
 /**
+ * The id carried by every "result" line which reports the outcome of a boot
+ * device override set through the "boot-device" argument. Such an override
+ * has no request id, so this id is reserved, and is refused in requests.
+ */
+#define GUAC_IPMI_RESULT_ID_BOOT "boot"
+
+/**
  * The maximum length, in bytes, of an outbound status line, including its
  * newline.
  */
@@ -294,7 +301,9 @@ void guac_ipmi_control_feed_line(guac_ipmi_control_stream* cs,
         void* handler_data);
 
 /**
- * Parses one inbound request line. This performs no I/O.
+ * Parses one inbound request line. This performs no I/O. A request whose id
+ * is GUAC_IPMI_RESULT_ID_BOOT is malformed, as that id is reserved for the
+ * results of boot device overrides.
  *
  * @param line
  *     The null-terminated line, excluding its newline.
@@ -598,11 +607,15 @@ void guac_ipmi_status_set_sol(guac_client* client, guac_ipmi_sol_state sol);
 void guac_ipmi_status_set_identify(guac_client* client, int seconds);
 
 /**
- * Sends a "result" line which answers no request (id "-") to every user and
- * pending user.
+ * Sends a "result" line which answers no request of any user to every user
+ * and pending user.
  *
  * @param client
  *     The client whose users should receive the result.
+ *
+ * @param id
+ *     GUAC_IPMI_RESULT_ID_BOOT for the outcome of a boot device override, or
+ *     NULL for any other result (sent with id "-").
  *
  * @param status
  *     The status of the result.
@@ -610,7 +623,7 @@ void guac_ipmi_status_set_identify(guac_client* client, int seconds);
  * @param text
  *     A human-readable description of the result.
  */
-void guac_ipmi_status_broadcast_result(guac_client* client,
+void guac_ipmi_status_broadcast_result(guac_client* client, const char* id,
         guac_ipmi_result_status status, const char* text);
 
 /**
