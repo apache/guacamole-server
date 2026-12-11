@@ -41,6 +41,7 @@
 #include <freerdp/codec/color.h>
 #include <freerdp/freerdp.h>
 #include <freerdp/client/rail.h>
+#include <freerdp/version.h>
 #include <guacamole/audio.h>
 #include <guacamole/client.h>
 #include <guacamole/display.h>
@@ -65,6 +66,16 @@
 #define GUAC_RDP_CONTEXT(rdp_instance) ((rdp_instance)->context)
 #else
 #define GUAC_RDP_CONTEXT(rdp_instance) ((rdp_instance))
+#endif
+
+/**
+ * FreeRDP 3.x requires the event arguments parameter of PubSub channel event
+ * handlers to be const, whereas FreeRDP 2.x requires it to be non-const.
+ */
+#if FREERDP_VERSION_MAJOR >= 3
+#define GUAC_RDP_CHANNEL_EVENT_CONST const
+#else
+#define GUAC_RDP_CHANNEL_EVENT_CONST
 #endif
 
 /**
