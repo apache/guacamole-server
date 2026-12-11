@@ -542,7 +542,8 @@ static void guac_spice_do_queue_resize(guac_spice_deferred_call* call) {
 
 }
 
-int guac_spice_user_size_handler(guac_user* user, int width, int height) {
+int guac_spice_user_size_handler(guac_user* user, int width, int height,
+        int x_position, int top_offset) {
 
     guac_client* client = user->client;
     guac_spice_client* spice_client = (guac_spice_client*) client->data;
