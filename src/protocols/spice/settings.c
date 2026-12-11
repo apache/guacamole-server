@@ -145,8 +145,9 @@ enum SPICE_ARGS_IDX {
     IDX_TLS,
 
     /**
-     * The path to a PEM-encoded certificate authority file used to verify the
-     * SPICE server's TLS certificate.
+     * The PEM-encoded certificate authority certificate(s) used to verify the
+     * SPICE server's TLS certificate. Multiple certificates may be provided,
+     * one after another.
      */
     IDX_CA_CERT,
 
@@ -530,7 +531,7 @@ guac_spice_settings* guac_spice_parse_args(guac_user* user,
         guac_user_parse_args_boolean(user, GUAC_SPICE_CLIENT_ARGS, argv,
                 IDX_TLS, false);
 
-    settings->ca_file =
+    settings->ca_cert =
         guac_user_parse_args_string(user, GUAC_SPICE_CLIENT_ARGS, argv,
                 IDX_CA_CERT, NULL);
 
@@ -824,7 +825,7 @@ void guac_spice_settings_free(guac_spice_settings* settings) {
     if (settings->password != NULL)
         explicit_bzero(settings->password, strlen(settings->password));
     guac_mem_free(settings->password);
-    guac_mem_free(settings->ca_file);
+    guac_mem_free(settings->ca_cert);
     guac_mem_free(settings->cert_subject);
     guac_mem_free(settings->pubkey);
     guac_mem_free(settings->proxy);
@@ -905,9 +906,19 @@ void guac_spice_push_settings(guac_client* client, SpiceSession* session) {
 
         g_object_set(session, "tls-port", settings->tls_port, NULL);
 
-        /* Provide CA certificate for verification, if given */
-        if (settings->ca_file != NULL)
-            g_object_set(session, "ca-file", settings->ca_file, NULL);
+        /*
+         * Provide the PEM-encoded CA certificate(s) for verification, if
+         * given. These are passed to spice-gtk in memory via the "ca"
+         * property, rather than as a path via "ca-file", so that the
+         * parameter takes the certificate itself, as with other protocols.
+         */
+        if (settings->ca_cert != NULL) {
+            GByteArray* ca = g_byte_array_new();
+            g_byte_array_append(ca, (const guint8*) settings->ca_cert,
+                    strlen(settings->ca_cert));
+            g_object_set(session, "ca", ca, NULL);
+            g_byte_array_unref(ca);
+        }
 
         /* Provide expected certificate subject, if given */
         if (cert_subject != NULL)
