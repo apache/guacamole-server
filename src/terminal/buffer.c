@@ -357,7 +357,7 @@ void guac_terminal_buffer_copy_columns(guac_terminal_buffer* buffer, int row,
 
     /* Ignore operations for which no source column has a destination within
      * the row */
-    if (offset >= buffer_row->length || -offset >= buffer_row->length)
+    if (offset >= (int) buffer_row->length || offset <= -(int) buffer_row->length)
         return;
 
     /* Fit relevant extents of operation within bounds (NOTE: Because this
