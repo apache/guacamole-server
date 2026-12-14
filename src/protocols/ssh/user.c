@@ -106,7 +106,8 @@ int guac_ssh_user_leave_handler(guac_user* user) {
     guac_ssh_client* ssh_client = (guac_ssh_client*) user->client->data;
 
     /* Remove the user from the terminal */
-    guac_terminal_remove_user(ssh_client->term, user);
+    if (ssh_client->term != NULL)
+        guac_terminal_remove_user(ssh_client->term, user);
 
     /* Free settings if not owner (owner settings will be freed with client) */
     if (!user->owner) {

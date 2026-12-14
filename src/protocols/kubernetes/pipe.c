@@ -36,6 +36,10 @@ int guac_kubernetes_pipe_handler(guac_user* user, guac_stream* stream,
     guac_kubernetes_client* kubernetes_client =
         (guac_kubernetes_client*) client->data;
 
+    /* Skip if terminal not yet ready */
+    if (kubernetes_client->term == NULL)
+        return 0;
+
     /* Redirect STDIN if pipe has required name */
     if (strcmp(name, GUAC_KUBERNETES_STDIN_PIPE_NAME) == 0) {
         guac_terminal_send_stream(kubernetes_client->term, user, stream);
