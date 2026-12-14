@@ -26,6 +26,13 @@
 
 /**
  * Allocates a buffer containing a single row with the given text.
+ *
+ * @param text
+ *     The null-terminated text to store in the buffer row.
+ *
+ * @return
+ *     A newly-allocated terminal buffer containing the given text. The caller
+ *     must free this buffer with guac_terminal_buffer_free().
  */
 static guac_terminal_buffer* create_buffer(const char* text) {
 
@@ -43,6 +50,12 @@ static guac_terminal_buffer* create_buffer(const char* text) {
 
 /**
  * Verifies the contents and length of the first row of the given buffer.
+ *
+ * @param buffer
+ *     The terminal buffer whose first row should be checked.
+ *
+ * @param expected
+ *     The null-terminated text expected in the first row of the buffer.
  */
 static void assert_row(guac_terminal_buffer* buffer, const char* expected) {
 
