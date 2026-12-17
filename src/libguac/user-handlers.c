@@ -56,6 +56,7 @@ __guac_instruction_handler_mapping __guac_instruction_handler_map[] = {
    {"usbconnect",    __guac_handle_usbconnect},
    {"usbdata",       __guac_handle_usbdata},
    {"usbdisconnect", __guac_handle_usbdisconnect},
+   {"auth-response", __guac_handle_auth_response},
    {NULL,            NULL}
 };
 
@@ -274,6 +275,51 @@ static guac_stream* __get_open_input_stream(guac_user* user, int stream_index) {
 }
 
 /**
+ * Ends the given open user-level input stream, invoking its end handler (or
+ * the user's global end handler if the stream has none) and then its free
+ * handler, if any. The stream's data and handlers are then cleared and the
+ * stream is marked closed.
+ *
+ * @param user
+ *     The user associated with the stream being ended.
+ *
+ * @param stream
+ *     The open input stream to end.
+ *
+ * @return
+ *     The value returned by the end handler invoked, or zero if neither the
+ *     stream nor the user defines an end handler.
+ */
+static int __end_input_stream(guac_user* user, guac_stream* stream) {
+
+    int result = 0;
+
+    /* Call stream handler if defined */
+    if (stream->end_handler)
+        result = stream->end_handler(user, stream);
+
+    /* Fall back to global handler if defined */
+    else if (user->end_handler)
+        result = user->end_handler(user, stream);
+
+    /* Run the registered free handler for the stream's data, if any */
+    if (stream->free_handler != NULL)
+        stream->free_handler(stream);
+
+    /* Clean up any remaining dangling pointers before permitting reuse */
+    stream->data = NULL;
+    stream->ack_handler = NULL;
+    stream->blob_handler = NULL;
+    stream->end_handler = NULL;
+    stream->free_handler = NULL;
+
+    /* Mark stream as closed */
+    stream->index = GUAC_USER_CLOSED_STREAM_INDEX;
+    return result;
+
+}
+
+/**
  * Initializes and returns a new user-level input stream having the given
  * index, clearing any values that may have been assigned by a past use of the
  * underlying stream object storage. If the stream was already open, it will
@@ -299,17 +345,8 @@ static guac_stream* __init_input_stream(guac_user* user, int stream_index) {
         return NULL;
 
     /* Force end of previous stream if open */
-    if (stream->index != GUAC_USER_CLOSED_STREAM_INDEX) {
-
-        /* Call stream handler if defined */
-        if (stream->end_handler)
-            stream->end_handler(user, stream);
-
-        /* Fall back to global handler if defined */
-        else if (user->end_handler)
-            user->end_handler(user, stream);
-
-    }
+    if (stream->index != GUAC_USER_CLOSED_STREAM_INDEX)
+        __end_input_stream(user, stream);
 
     /* Initialize stream */
     stream->index = stream_index;
@@ -317,6 +354,7 @@ static guac_stream* __init_input_stream(guac_user* user, int stream_index) {
     stream->ack_handler = NULL;
     stream->blob_handler = NULL;
     stream->end_handler = NULL;
+    stream->free_handler = NULL;
 
     return stream;
 
@@ -515,7 +553,6 @@ int __guac_handle_blob(guac_user* user, int argc, char** argv) {
 
 int __guac_handle_end(guac_user* user, int argc, char** argv) {
 
-    int result = 0;
     int stream_index = atoi(argv[0]);
     guac_stream* stream = __get_open_input_stream(user, stream_index);
 
@@ -523,17 +560,7 @@ int __guac_handle_end(guac_user* user, int argc, char** argv) {
     if (stream == NULL)
         return 0;
 
-    /* Call stream handler if defined */
-    if (stream->end_handler)
-        result = stream->end_handler(user, stream);
-
-    /* Fall back to global handler if defined */
-    else if (user->end_handler)
-        result = user->end_handler(user, stream);
-
-    /* Mark stream as closed */
-    stream->index = GUAC_USER_CLOSED_STREAM_INDEX;
-    return result;
+    return __end_input_stream(user, stream);
 }
 
 int __guac_handle_get(guac_user* user, int argc, char** argv) {
@@ -855,3 +882,32 @@ int __guac_user_call_opcode_handler(__guac_instruction_handler_mapping* map,
     return 0;
 
 }
+
+int __guac_handle_auth_response(guac_user* user, int argc, char** argv) {
+
+    /* Need stream index, mimetype, and challenge id */
+    if (argc < 3)
+        return 0;
+
+    /* Pull corresponding stream */
+    int stream_index = atoi(argv[0]);
+    guac_stream* stream = __init_input_stream(user, stream_index);
+    if (stream == NULL)
+        return 0;
+
+    /* If supported, call handler */
+    if (user->auth_response_handler)
+        return user->auth_response_handler(
+            user,
+            stream,
+            argv[1], /* mimetype */
+            argv[2]  /* challenge_id */
+        );
+
+    /* Otherwise, abort */
+    guac_protocol_send_ack(user->socket, stream,
+            "Auth responses unsupported", GUAC_PROTOCOL_STATUS_UNSUPPORTED);
+    return 0;
+
+}
+
