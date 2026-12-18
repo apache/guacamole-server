@@ -386,11 +386,11 @@ rfbBool guac_vnc_malloc_framebuffer(rfbClient* rfb_client) {
     guac_client* gc = rfbClientGetClientData(rfb_client, GUAC_VNC_CLIENT_KEY);
     guac_vnc_client* vnc_client = (guac_vnc_client*) gc->data;
     rfbBool retval = vnc_client->rfb_MallocFrameBuffer(rfb_client);
-    /* В режиме «сырых» данных (raw) с глубиной цвета 32 бита на пиксель (32bpp) этот буфер используется непосредственно как массив 32-битных значений ARGB. 
-    Значимыми являются только младшие 24 бита; оставшийся байт служит заполнителем (padding) и может содержать произвольные значения. 
-    Приводим его к значению 0xFF, чтобы нетронутые пиксели (в частности, черные) нельзя было спутать с содержимым буфера предыдущего кадра, 
-    инициализированным нулями (0x00000000). Это также гарантирует, что области, которые VNC-сервер никогда не обновляет, будут переданы клиенту 
-    как непрозрачные черные пиксели, а не останутся вовсе не переданными. */
+    /* In "raw" data mode with a color depth of 32 bits per pixel (32bpp), this buffer is used directly as an array of 32-bit ARGB values. 
+    Only the lower 24 bits are significant; the remaining byte serves as padding and may contain arbitrary values. 
+    We set this byte to 0xFF so that untouched pixels (specifically, black ones) cannot be confused with the contents of the previous frame's buffer,
+    which are initialized to zeros (0x00000000). This also ensures that areas never updated by the VNC server are transmitted to the client
+    as opaque black pixels, rather than not being transmitted at all. */
     if (retval && rfb_client->frameBuffer != NULL
             && rfb_client->format.bitsPerPixel == 32) {
 
@@ -405,10 +405,10 @@ rfbBool guac_vnc_malloc_framebuffer(rfbClient* rfb_client) {
     if (!retval){
         return FALSE;
     }
-    /* Буфер кадра также перераспределяется, если сервер изменяет размер экрана в процессе передачи обновления буфера кадра (FramebufferUpdate). 
-    Любой открытый в этот момент «необработанный» (raw) контекст по-прежнему ссылается на старый буфер и старые размеры. 
-    Если не выполнить обновление здесь, то прямоугольные области, полученные после изменения размера, будут обрезаны по старым границам 
-    (или записаны в уже освобожденную память), из-за чего части нового экрана останутся незакрашенными. */
+    /* The framebuffer is also reallocated if the server changes the screen size while a FramebufferUpdate is being transmitted. 
+    Any "raw" context that is open at that moment will still reference the old buffer and the old dimensions. 
+    If an update is not performed here, the rectangular regions received after the resize will be clipped to the old boundaries
+    (or written to memory that has already been deallocated), leaving parts of the new screen unrendered. */
     guac_display_layer_raw_context* context = vnc_client->current_context;
     if (context == NULL){
         return TRUE;
@@ -430,8 +430,8 @@ rfbBool guac_vnc_malloc_framebuffer(rfbClient* rfb_client) {
     }
    
     vnc_client->copy_rect_used = 0;
-    /* Запросить у сервера полное (не инкрементальное) перерисовывание сразу после того,
-    * как текущее сообщение будет обработано. */    
+     /* Request a full (non-incremental) redraw from the server immediately after
+     the current message has been processed. */
     vnc_client->framebuffer_resized = 1;
     return TRUE;
 }
