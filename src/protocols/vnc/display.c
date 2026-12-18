@@ -117,7 +117,28 @@ void guac_vnc_update(rfbClient* client, int x, int y, int w, int h) {
         }
 
     } /* end manual convert */
+    /* In "raw" data mode with a color depth of 32 bits per pixel (32bpp), the libvncclient frame buffer is used directly. 
+    Only the lower 24 bits of each pixel are significant; the remaining byte serves as padding and may contain arbitrary values ​​
+    received from the VNC server. Since guac_display compares pixels as full 32-bit values ​​and expects the alpha channel
+    to have a constant value for opaque layers, this padding byte is normalized to 0xFF. This is necessary to ensure that
+    black pixels (0xFF000000) are not mistakenly identified as values ​​from the previous frame buffer (which is initialized
+    to zeros—0x00000000) —a scenario that would otherwise result in such pixels never being sent to the client. */
+    else {
 
+        unsigned char* vnc_current_row = GUAC_RECT_MUTABLE_BUFFER(op_bounds,
+                client->frameBuffer, vnc_stride, vnc_bpp);
+
+        for (int dy = op_bounds.top; dy < op_bounds.bottom; dy++) {
+
+            uint32_t* vnc_current_pixel = (uint32_t*) vnc_current_row;
+            vnc_current_row += vnc_stride;
+
+            for (int dx = op_bounds.left; dx < op_bounds.right; dx++)
+                *(vnc_current_pixel++) |= 0xFF000000;
+
+        }
+
+    }
     /* Mark modified region as dirty */
     guac_rect_extend(&context->dirty, &op_bounds);
 
@@ -364,9 +385,53 @@ rfbBool guac_vnc_malloc_framebuffer(rfbClient* rfb_client) {
 
     guac_client* gc = rfbClientGetClientData(rfb_client, GUAC_VNC_CLIENT_KEY);
     guac_vnc_client* vnc_client = (guac_vnc_client*) gc->data;
+    rfbBool retval = vnc_client->rfb_MallocFrameBuffer(rfb_client);
+    /* В режиме «сырых» данных (raw) с глубиной цвета 32 бита на пиксель (32bpp) этот буфер используется непосредственно как массив 32-битных значений ARGB. 
+    Значимыми являются только младшие 24 бита; оставшийся байт служит заполнителем (padding) и может содержать произвольные значения. 
+    Приводим его к значению 0xFF, чтобы нетронутые пиксели (в частности, черные) нельзя было спутать с содержимым буфера предыдущего кадра, 
+    инициализированным нулями (0x00000000). Это также гарантирует, что области, которые VNC-сервер никогда не обновляет, будут переданы клиенту 
+    как непрозрачные черные пиксели, а не останутся вовсе не переданными. */
+    if (retval && rfb_client->frameBuffer != NULL
+            && rfb_client->format.bitsPerPixel == 32) {
 
-    /* Use original, wrapped proc to resize the buffer maintained by
-     * libvncclient */
-    return vnc_client->rfb_MallocFrameBuffer(rfb_client);
+        size_t pixel_count = guac_mem_ckd_mul_or_die(rfb_client->width, rfb_client->height);
 
+        uint32_t* pixel = (uint32_t*) rfb_client->frameBuffer;
+        for (size_t i = 0; i < pixel_count; i++)
+            pixel[i] = 0xFF000000;
+
+    }
+
+    if (!retval){
+        return FALSE;
+    }
+    /* Буфер кадра также перераспределяется, если сервер изменяет размер экрана в процессе передачи обновления буфера кадра (FramebufferUpdate). 
+    Любой открытый в этот момент «необработанный» (raw) контекст по-прежнему ссылается на старый буфер и старые размеры. 
+    Если не выполнить обновление здесь, то прямоугольные области, полученные после изменения размера, будут обрезаны по старым границам 
+    (или записаны в уже освобожденную память), из-за чего части нового экрана останутся незакрашенными. */
+    guac_display_layer_raw_context* context = vnc_client->current_context;
+    if (context == NULL){
+        return TRUE;
+    }
+    unsigned int vnc_bpp = rfb_client->format.bitsPerPixel / 8;
+
+    /* When the framebuffer is used directly, switch the context over to the
+     * newly allocated buffer before any further rectangles are processed. */
+    if (vnc_bpp == GUAC_DISPLAY_LAYER_RAW_BPP
+            && !vnc_client->settings->swap_red_blue) {
+        context->buffer = rfb_client->frameBuffer;
+        context->stride = guac_mem_ckd_mul_or_die(vnc_bpp, rfb_client->width);
+        /* The new framebuffer has completely different contents and
+         * dimensions. Discard dirty regions recorded against the old buffer
+         * and repaint the whole new surface instead. */
+        guac_rect_init(&context->bounds, 0, 0, rfb_client->width, rfb_client->height);
+        guac_rect_init(&context->dirty, 0, 0, 0, 0);
+        guac_display_layer_raw_context_set(context, &context->bounds, 0xFF000000);
+    }
+   
+    vnc_client->copy_rect_used = 0;
+    /* Запросить у сервера полное (не инкрементальное) перерисовывание сразу после того,
+    * как текущее сообщение будет обработано. */    
+    vnc_client->framebuffer_resized = 1;
+    return TRUE;
 }

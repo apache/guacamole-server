@@ -114,6 +114,19 @@ typedef struct guac_vnc_client {
     guac_vnc_settings* settings;
 
     /**
+     * Whether the framebuffer was reallocated while messages were being
+     * handled. If true, the entire new framebuffer must be repainted.
+     */
+    int framebuffer_resized;
+    
+    /**
+     * Whether the framebuffer has been attached to the display and sent to the
+     * client at least once. Used to force a full repaint of the first frame,
+     * ensuring that areas the server never paints are still delivered.
+     */
+    int framebuffer_attached;
+    
+    /**
      * The current display state.
      */
     guac_display* display;
