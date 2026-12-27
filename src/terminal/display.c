@@ -98,21 +98,72 @@ int __guac_terminal_set_colors(guac_terminal_display* display,
 
 }
 
-/* Keep at most 4 MiB of RGB24 pixel storage per terminal. */
+/**
+ * The number of slots in each terminal display's glyph cache. Each slot
+ * holds at most one rendered glyph.
+ */
 #define GUAC_TERMINAL_GLYPH_SLOTS 512
+
+/**
+ * The maximum number of bytes of pixel data retained per glyph, including
+ * row padding. Larger glyphs are drawn without caching. Together with
+ * GUAC_TERMINAL_GLYPH_SLOTS, this limits cached pixel data to 4 MiB per
+ * display.
+ */
 #define GUAC_TERMINAL_GLYPH_BYTES 8192
 
+/**
+ * A single slot in the glyph cache of a terminal display. A cached glyph
+ * is identified by its Unicode code point and resolved colors. All entries
+ * use the display's current font and are discarded when the font changes.
+ */
 typedef struct guac_terminal_glyph {
+
+    /**
+     * The Unicode code point of the rendered character.
+     */
     int codepoint;
+
+    /**
+     * The foreground color used to render the glyph, in 0xRRGGBB format.
+     */
     unsigned foreground;
+
+    /**
+     * The background color used to render the glyph, in 0xRRGGBB format.
+     */
     unsigned background;
+
+    /**
+     * The cache's reference to the rendered image, or NULL if this slot
+     * is empty. The other fields are meaningful only if this is non-NULL.
+     */
     cairo_surface_t* surface;
+
 } guac_terminal_glyph;
 
+/**
+ * Packs the resolved RGB components of a terminal color into a single
+ * integer for comparison within the glyph cache.
+ *
+ * @param color
+ *     The terminal color to pack.
+ *
+ * @return
+ *     The color in 0xRRGGBB format.
+ */
 static unsigned glyph_rgb(const guac_terminal_color* color) {
     return (color->red << 16) | (color->green << 8) | color->blue;
 }
 
+/**
+ * Releases the display's references to all cached glyph surfaces and
+ * marks each slot as empty. The array of slots remains allocated and
+ * may be reused or freed by the caller.
+ *
+ * @param display
+ *     The terminal display whose glyph cache should be cleared.
+ */
 static void clear_glyphs(guac_terminal_display* display) {
     for (int i = 0; i < GUAC_TERMINAL_GLYPH_SLOTS; i++) {
         guac_terminal_glyph* glyph = &display->glyphs[i];
