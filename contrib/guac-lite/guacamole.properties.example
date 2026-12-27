@@ -1,0 +1,25 @@
+# guac-lite-specific settings. SQLite is the sole runtime database backend.
+web-root=/usr/local/share/guac-lite/web
+protocols-dir=/usr/local/share/guac-lite/protocols
+bind-host=127.0.0.1
+bind-port=8081
+database-backend=sqlite
+sqlite-path=/var/lib/guac-lite/guac-lite.db
+guacd-hostname=127.0.0.1
+guacd-port=4822
+# Optional parameter filters for Quick Connect.
+# quickconnect-allowed-parameters=
+# quickconnect-denied-parameters=enable-drive,create-drive-path,drive-name,drive-path,recording-path,recording-name,typescript-path
+
+# Session policy for the development client and native service.
+# This example disables the experimental session features. Zero means no limit.
+session-persistence=false
+detached-session-timeout-seconds=0
+max-sessions-per-user=0
+# False restricts reattachment to the original login token.
+session-cross-browser=false
+session-thumbnails=false
+
+# Optional HTTPS. Set both paths to enable TLS on the configured listener.
+# tls-certificate: /etc/guac-lite/fullchain.pem
+# tls-private-key: /etc/guac-lite/privkey.pem
