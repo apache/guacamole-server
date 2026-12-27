@@ -27,8 +27,11 @@
 #include <guacamole/client.h>
 #include <guacamole/mem.h>
 #include <guacamole/rwlock.h>
+#include <guacamole/timestamp.h>
+#include <guacamole/unicode.h>
 
 #include <stdlib.h>
+#include <string.h>
 
 /**
  * Translates the given keysym into the corresponding lock flag, as would be
@@ -718,6 +721,133 @@ void guac_rdp_keyboard_reset(guac_rdp_keyboard* keyboard) {
             guac_rdp_keyboard_update_keysym(keyboard, key->pressed->keysym, 0,
                     GUAC_RDP_KEY_SOURCE_SYNTHETIC);
     }
+
+}
+
+/**
+ * Presses and releases the key which types the given Unicode codepoint.
+ * Characters that cannot be typed (control characters other than newline and
+ * tab) are ignored.
+ *
+ * @param keyboard
+ *     The guac_rdp_keyboard associated with the current RDP session.
+ *
+ * @param codepoint
+ *     The Unicode codepoint to type.
+ */
+static void guac_rdp_keyboard_type_codepoint(guac_rdp_keyboard* keyboard,
+        int codepoint) {
+
+    int keysym;
+
+    /* Newlines and tabs are typed as the corresponding keys */
+    if (codepoint == '\n' || codepoint == '\r')
+        keysym = 0xFF0D;
+    else if (codepoint == '\t')
+        keysym = 0xFF09;
+
+    /* Ignore all other control characters */
+    else if (codepoint < 0x20 || (codepoint >= 0x7F && codepoint < 0xA0))
+        return;
+
+    /* Latin-1 keysyms are identical to their codepoints, while all other
+     * characters have the corresponding Unicode keysym */
+    else if (codepoint < 0x100)
+        keysym = codepoint;
+    else
+        keysym = 0x1000000 | codepoint;
+
+    guac_rdp_keyboard_update_keysym(keyboard, keysym, 1, GUAC_RDP_KEY_SOURCE_SYNTHETIC);
+    guac_rdp_keyboard_update_keysym(keyboard, keysym, 0, GUAC_RDP_KEY_SOURCE_SYNTHETIC);
+
+    guac_timestamp_msleep(GUAC_RDP_TYPE_CLIPBOARD_INTERVAL);
+
+}
+
+int guac_rdp_keyboard_type_clipboard(guac_rdp_keyboard* keyboard) {
+
+    guac_client* client = keyboard->client;
+    guac_rdp_client* rdp_client = (guac_rdp_client*) client->data;
+
+    guac_rdp_clipboard* rdp_clipboard = rdp_client->clipboard;
+    if (rdp_clipboard == NULL || rdp_clipboard->clipboard == NULL)
+        return 0;
+
+    /* Copy the clipboard, such that it cannot change while being typed */
+    char text[GUAC_RDP_TYPE_CLIPBOARD_MAX_LENGTH];
+    int length = 0;
+    int is_text;
+
+    guac_common_clipboard* clipboard = rdp_clipboard->clipboard;
+    pthread_mutex_lock(&(clipboard->lock));
+
+    is_text = (strncmp(clipboard->mimetype, "text/plain", 10) == 0);
+    if (is_text && clipboard->length <= (int) sizeof(text)) {
+        length = clipboard->length;
+        memcpy(text, clipboard->buffer, length);
+    }
+    else if (is_text)
+        guac_client_log(client, GUAC_LOG_DEBUG, "Clipboard is too long to "
+                "be typed as keystrokes (limit is %i bytes).",
+                GUAC_RDP_TYPE_CLIPBOARD_MAX_LENGTH);
+
+    pthread_mutex_unlock(&(clipboard->lock));
+
+    /* The clipboard is terminated with a NULL byte once fully received */
+    length = (int) strnlen(text, length);
+    if (length == 0)
+        return 0;
+
+    /* Modifiers that must not be active while typing, as Ctrl+<character>
+     * would otherwise be sent instead of the character */
+    static const int modifiers[] = {
+        GUAC_RDP_KEYSYM_LSHIFT, GUAC_RDP_KEYSYM_RSHIFT,
+        GUAC_RDP_KEYSYM_LCTRL,  GUAC_RDP_KEYSYM_RCTRL,
+        GUAC_RDP_KEYSYM_LALT,   GUAC_RDP_KEYSYM_RALT,
+        GUAC_RDP_KEYSYM_ALTGR,
+        GUAC_RDP_KEYSYM_LOPTION, GUAC_RDP_KEYSYM_ROPTION
+    };
+
+    const int num_modifiers = sizeof(modifiers) / sizeof(modifiers[0]);
+    int held[sizeof(modifiers) / sizeof(modifiers[0])];
+
+    guac_client_log(client, GUAC_LOG_DEBUG, "Typing %i bytes of clipboard "
+            "data as keystrokes.", length);
+
+    /* Release any modifiers held down */
+    for (int i = 0; i < num_modifiers; i++) {
+        held[i] = guac_rdp_keyboard_is_pressed(keyboard, modifiers[i]);
+        if (held[i])
+            guac_rdp_keyboard_update_keysym(keyboard, modifiers[i], 0,
+                    GUAC_RDP_KEY_SOURCE_SYNTHETIC);
+    }
+
+    /* Type each character, skipping the LF of any CRLF pair */
+    int offset = 0;
+    while (offset < length) {
+
+        int codepoint;
+        int bytes = guac_utf8_read(text + offset, length - offset, &codepoint);
+        if (bytes == 0)
+            break;
+
+        offset += bytes;
+
+        if (codepoint == '\r' && offset < length && text[offset] == '\n')
+            continue;
+
+        guac_rdp_keyboard_type_codepoint(keyboard, codepoint);
+
+    }
+
+    /* Restore any modifiers that were held down */
+    for (int i = 0; i < num_modifiers; i++) {
+        if (held[i])
+            guac_rdp_keyboard_update_keysym(keyboard, modifiers[i], 1,
+                    GUAC_RDP_KEY_SOURCE_SYNTHETIC);
+    }
+
+    return 1;
 
 }
 

@@ -39,6 +39,20 @@
 #define GUAC_RDP_KEY_MAX_DEFINITIONS 4
 
 /**
+ * The maximum length of clipboard data, in bytes, which will be typed as
+ * keystrokes by guac_rdp_keyboard_type_clipboard(). This is intended for short
+ * values like user names and passwords, not for bulk text.
+ */
+#define GUAC_RDP_TYPE_CLIPBOARD_MAX_LENGTH 1024
+
+/**
+ * The delay, in milliseconds, between each character typed by
+ * guac_rdp_keyboard_type_clipboard(), such that the RDP server (particularly
+ * pre-logon screens) is not flooded with input.
+ */
+#define GUAC_RDP_TYPE_CLIPBOARD_INTERVAL 5
+
+/**
  * All possible sources of RDP key events tracked by guac_rdp_keyboard.
  */
 typedef enum guac_rdp_key_source {
@@ -307,6 +321,23 @@ int guac_rdp_keyboard_update_keysym(guac_rdp_keyboard* keyboard,
  *     The guac_rdp_keyboard associated with the current RDP session.
  */
 void guac_rdp_keyboard_reset(guac_rdp_keyboard* keyboard);
+
+/**
+ * Types the current contents of the clipboard into the RDP session as a series
+ * of key presses and releases, rather than pasting it through the CLIPRDR
+ * channel. Any modifier keys currently held (such as Ctrl, which is normally
+ * still held when this is invoked in response to Ctrl+V) are released while the
+ * text is typed, and are pressed again afterwards. Nothing is typed if the
+ * clipboard is empty, is not plain text, or is longer than
+ * GUAC_RDP_TYPE_CLIPBOARD_MAX_LENGTH bytes.
+ *
+ * @param keyboard
+ *     The guac_rdp_keyboard associated with the current RDP session.
+ *
+ * @return
+ *     Non-zero if the clipboard contents were typed, zero otherwise.
+ */
+int guac_rdp_keyboard_type_clipboard(guac_rdp_keyboard* keyboard);
 
 /**
  * Callback which is invoked by FreeRDP when the RDP server reports changes to

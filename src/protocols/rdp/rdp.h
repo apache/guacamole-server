@@ -166,6 +166,16 @@ typedef struct guac_rdp_client {
     guac_rdp_clipboard* clipboard;
 
     /**
+     * Non-zero if the RDP server has sent a Save Session Info PDU, which
+     * indicates that a user has logged on and a desktop session exists. This
+     * remains zero while the server is still displaying a pre-logon screen,
+     * such as the Windows sign-in or password change screen. This value is
+     * written from the FreeRDP thread and read from the input thread, and must
+     * only be accessed atomically.
+     */
+    int session_info_received;
+
+    /**
      * Audio output, if any.
      */
     guac_audio_stream* audio;
