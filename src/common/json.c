@@ -19,7 +19,6 @@
 
 #include "common/json.h"
 
-#include <assert.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -164,7 +163,7 @@ void guac_common_json_begin_object(guac_user* user, guac_stream* stream,
     json_state->properties_written = 0;
 
     /* Write leading brace - no blob can possibly be written by this */
-    assert(!guac_common_json_write(user, stream, json_state, "{", 1));
+    guac_common_json_write(user, stream, json_state, "{", 1);
 
 }
 
