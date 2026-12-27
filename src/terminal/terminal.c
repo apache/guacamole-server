@@ -3169,7 +3169,11 @@ void guac_terminal_apply_font(guac_terminal* terminal, const char* font_name,
 
     guac_terminal_display* display = terminal->display;
 
-    if (guac_terminal_display_set_font(display, font_name, font_size, dpi))
+    /* Font replacement invalidates glyph surfaces used by the renderer. */
+    guac_terminal_lock(terminal);
+    int failed = guac_terminal_display_set_font(display, font_name, font_size, dpi);
+    guac_terminal_unlock(terminal);
+    if (failed)
         return;
 
     /* Resize terminal to fit available region, now that font metrics may be

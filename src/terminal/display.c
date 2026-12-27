@@ -98,6 +98,31 @@ int __guac_terminal_set_colors(guac_terminal_display* display,
 
 }
 
+/* Keep at most 4 MiB of RGB24 pixel storage per terminal. */
+#define GUAC_TERMINAL_GLYPH_SLOTS 512
+#define GUAC_TERMINAL_GLYPH_BYTES 8192
+
+typedef struct guac_terminal_glyph {
+    int codepoint;
+    unsigned foreground;
+    unsigned background;
+    cairo_surface_t* surface;
+} guac_terminal_glyph;
+
+static unsigned glyph_rgb(const guac_terminal_color* color) {
+    return (color->red << 16) | (color->green << 8) | color->blue;
+}
+
+static void clear_glyphs(guac_terminal_display* display) {
+    for (int i = 0; i < GUAC_TERMINAL_GLYPH_SLOTS; i++) {
+        guac_terminal_glyph* glyph = &display->glyphs[i];
+        if (glyph->surface) {
+            cairo_surface_destroy(glyph->surface);
+            glyph->surface = NULL;
+        }
+    }
+}
+
 /**
  * Sends the given character to the terminal at the given row and column,
  * rendering the character immediately. This bypasses the guac_terminal_display
@@ -138,6 +163,28 @@ int __guac_terminal_set(guac_terminal_display* display, int row, int col, int co
 
     surface_width = width * display->char_width;
     surface_height = display->char_height;
+
+    /* Compare resolved RGB, including reverse video, cursor and intensity.
+     * A palette index alone does not uniquely identify a rendered color. */
+    unsigned fg = glyph_rgb(color);
+    unsigned bg = glyph_rgb(background);
+    unsigned hash = (unsigned) codepoint * 2654435761U + 31U * fg + 67U * bg;
+    hash ^= hash >> 16;
+    guac_terminal_glyph* glyph = &display->glyphs[hash % GUAC_TERMINAL_GLYPH_SLOTS];
+
+    /* Probe a few nearby slots before replacing the first entry. */
+    for (unsigned i = 0; i < 4; i++) {
+        guac_terminal_glyph* entry = &display->glyphs[(hash + i) % GUAC_TERMINAL_GLYPH_SLOTS];
+        if (!entry->surface) {
+            glyph = entry;
+            break;
+        }
+        if (entry->codepoint == codepoint && entry->foreground == fg && entry->background == bg) {
+            guac_common_surface_draw(display->display_surface,
+                    display->char_width * col, display->char_height * row, entry->surface);
+            return 0;
+        }
+    }
 
     ideal_layout_width = surface_width * PANGO_SCALE;
     ideal_layout_height = surface_height * PANGO_SCALE;
@@ -194,7 +241,17 @@ int __guac_terminal_set(guac_terminal_display* display, int row, int col, int co
         display->char_height * row,
         surface);
 
-    /* Free all */
+    /* Retain only successful, reasonably sized renders. */
+    if (cairo_status(cairo) == CAIRO_STATUS_SUCCESS && surface_height > 0
+            && cairo_image_surface_get_stride(surface) <= GUAC_TERMINAL_GLYPH_BYTES / surface_height) {
+        if (glyph->surface)
+            cairo_surface_destroy(glyph->surface);
+        glyph->surface = cairo_surface_reference(surface);
+        glyph->codepoint = codepoint;
+        glyph->foreground = fg;
+        glyph->background = bg;
+    }
+
     g_object_unref(layout);
     cairo_destroy(cairo);
     cairo_surface_destroy(surface);
@@ -226,6 +283,7 @@ guac_terminal_display* guac_terminal_display_alloc(guac_client* client,
     display->client = client;
 
     /* Initially no font loaded */
+    display->glyphs = guac_mem_zalloc(GUAC_TERMINAL_GLYPH_SLOTS, sizeof(guac_terminal_glyph));
     display->font_desc = NULL;
     display->char_width = 0;
     display->char_height = 0;
@@ -271,6 +329,7 @@ guac_terminal_display* guac_terminal_display_alloc(guac_client* client,
         guac_client_free_layer(client, display->display_layer);
         guac_client_free_layer(client, display->select_layer);
         guac_mem_free(display->default_palette);
+        guac_mem_free(display->glyphs);
         guac_mem_free(display);
         return NULL;
     }
@@ -280,6 +339,9 @@ guac_terminal_display* guac_terminal_display_alloc(guac_client* client,
 }
 
 void guac_terminal_display_free(guac_terminal_display* display) {
+
+    clear_glyphs(display);
+    guac_mem_free(display->glyphs);
 
     /* Free font description */
     pango_font_description_free(display->font_desc);
@@ -1091,6 +1153,8 @@ int guac_terminal_display_set_font(guac_terminal_display* display,
     display->char_height =
         (pango_font_metrics_get_descent(metrics)
             + pango_font_metrics_get_ascent(metrics)) / PANGO_SCALE;
+
+    clear_glyphs(display);
 
     /* Atomically replace old font description */
     PangoFontDescription* old_font_desc = display->font_desc;
