@@ -1449,29 +1449,38 @@ int guac_terminal_set_scrollback(guac_terminal* term, unsigned char c) {
 
 int guac_terminal_window_title(guac_terminal* term, unsigned char c) {
 
-    static int position = 0;
-    static char title[4096];
-
     guac_socket* socket = term->client->socket;
 
-    /* Stop on ECMA-48 ST (String Terminator) */
-    if (c == 0x9C || c == 0x5C || c == 0x07) {
+    /* ESC followed by a byte other than backslash starts a new sequence. */
+    if (term->window_title_escape && c != '\\') {
+        term->window_title_escape = false;
+        term->window_title_length = 0;
+        return guac_terminal_escape(term, c);
+    }
+
+    /* BEL, C1 ST, and ESC followed by backslash terminate the title. */
+    if (c == 0x07 || c == 0x9C || term->window_title_escape) {
+
+        term->window_title_escape = false;
 
         /* Terminate and reset stored title */
-        title[position] = '\0';
-        position = 0;
+        term->window_title[term->window_title_length] = '\0';
+        term->window_title_length = 0;
 
         /* Send title as connection name */
-        guac_protocol_send_name(socket, title);
+        guac_protocol_send_name(socket, term->window_title);
         guac_socket_flush(socket);
 
         term->char_handler = guac_terminal_echo;
 
     }
 
+    else if (c == 0x1B)
+        term->window_title_escape = true;
+
     /* Store all other characters within title, space permitting */
-    else if (position < sizeof(title) - 1)
-        title[position++] = (char) c;
+    else if (term->window_title_length < sizeof(term->window_title) - 1)
+        term->window_title[term->window_title_length++] = (char) c;
 
     return 0;
 
@@ -1598,8 +1607,11 @@ int guac_terminal_osc(guac_terminal* term, unsigned char c) {
             term->char_handler = guac_terminal_set_scrollback;
 
         /* Set window title OSC */
-        else if (operation == 0 || operation == 2)
+        else if (operation == 0 || operation == 2) {
+            term->window_title_length = 0;
+            term->window_title_escape = false;
             term->char_handler = guac_terminal_window_title;
+        }
 
         /* xterm 256-color palette redefinition */
         else if (operation == 4)

@@ -295,6 +295,15 @@ struct guac_terminal {
      */
     guac_terminal_char_handler* char_handler;
 
+    /** Partial OSC 0 or OSC 2 title, including space for the final NUL. */
+    char window_title[4096];
+
+    /** Number of bytes buffered in window_title. */
+    size_t window_title_length;
+
+    /** Whether an ESC within the title may begin a string terminator. */
+    bool window_title_escape;
+
     /**
      * The difference between the currently-rendered screen and the current
      * state of the terminal, and the contextual information necessary to
