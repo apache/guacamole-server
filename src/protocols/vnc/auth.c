@@ -30,7 +30,95 @@
 #include <rfb/rfbproto.h>
 
 #include <pthread.h>
+#include <errno.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+
+
+/**
+ * Writes the given X509/VeNCrypt PEM data to a temporary file for
+ * libvncclient, which accepts these credentials only as file paths.
+ *
+ * @param gc
+ *     The Guacamole client associated with the current connection.
+ *
+ * @param contents
+ *     The PEM contents to write.
+ *
+ * @return
+ *     A newly allocated path to the temporary file, or NULL if no contents were
+ *     provided or the file could not be written.
+ */
+static char* guac_vnc_write_x509_temp_file(guac_client* gc,
+        const char* contents) {
+
+    if (contents == NULL || contents[0] == '\0')
+        return NULL;
+
+    char path[] = "/tmp/guacamole-vnc-x509-XXXXXX";
+    int fd = mkstemp(path);
+
+    if (fd < 0) {
+        guac_client_log(gc, GUAC_LOG_WARNING,
+                "Unable to create temporary X509 credential file.");
+        return NULL;
+    }
+
+    size_t length = strlen(contents);
+    size_t offset = 0;
+    while (offset < length) {
+        ssize_t written = write(fd, contents + offset, length - offset);
+        if (written == -1 && errno == EINTR)
+            continue;
+        if (written <= 0)
+            break;
+        offset += written;
+    }
+
+    if (close(fd) != 0 || offset != length) {
+        guac_client_log(gc, GUAC_LOG_WARNING,
+                "Unable to write temporary X509 credential file.");
+        unlink(path);
+        return NULL;
+    }
+
+    return guac_strdup(path);
+
+}
+
+/**
+ * Returns the configured X509/VeNCrypt credential file path, creating a
+ * temporary file from provided PEM contents if no explicit path was provided.
+ *
+ * @param gc
+ *     The Guacamole client associated with the current connection.
+ *
+ * @param path
+ *     The configured credential file path, if any.
+ *
+ * @param contents
+ *     The configured PEM contents, if any.
+ *
+ * @param temp_file
+ *     Storage for the generated temporary file path.
+ *
+ * @return
+ *     A newly allocated credential file path, or NULL if neither path nor
+ *     contents were provided.
+ */
+static char* guac_vnc_get_x509_file(guac_client* gc, const char* path,
+        const char* contents, char** temp_file) {
+
+    if (path != NULL && path[0] != '\0')
+        return guac_strdup(path);
+
+    if (*temp_file == NULL)
+        *temp_file = guac_vnc_write_x509_temp_file(gc, contents);
+
+    return guac_strdup(*temp_file);
+
+}
 
 char* guac_vnc_get_password(rfbClient* client) {
     guac_client* gc = rfbClientGetClientData(client, GUAC_VNC_CLIENT_KEY);
@@ -106,6 +194,58 @@ rfbCredential* guac_vnc_get_credentials(rfbClient* client, int credentialType) {
         creds->userCredential.password = guac_strdup(settings->password);
         return creds;
         
+    }
+
+    /* Handle request for X509/VeNCrypt credentials. libvncclient requests
+       these before continuing to username/password credentials for security
+       types like X509Plain. */
+    if (credentialType == rfbCredentialTypeX509) {
+        rfbCredential *creds = malloc(sizeof(rfbCredential));
+
+        if (creds == NULL)
+            return NULL;
+
+        creds->x509Credential.x509CACertFile =
+            guac_vnc_get_x509_file(gc, settings->x509_ca_cert,
+                    settings->x509_ca_cert_contents,
+                    &settings->x509_ca_cert_temp_file);
+        creds->x509Credential.x509CACrlFile =
+            guac_vnc_get_x509_file(gc, settings->x509_ca_crl,
+                    settings->x509_ca_crl_contents,
+                    &settings->x509_ca_crl_temp_file);
+        creds->x509Credential.x509ClientCertFile =
+            guac_vnc_get_x509_file(gc, settings->x509_client_cert,
+                    settings->x509_client_cert_contents,
+                    &settings->x509_client_cert_temp_file);
+        creds->x509Credential.x509ClientKeyFile =
+            guac_vnc_get_x509_file(gc, settings->x509_client_key,
+                    settings->x509_client_key_contents,
+                    &settings->x509_client_key_temp_file);
+        /* Never silently drop credentials if writing a PEM file failed. */
+        if ((settings->x509_ca_cert_contents && *settings->x509_ca_cert_contents
+                    && !creds->x509Credential.x509CACertFile)
+                || (settings->x509_ca_crl_contents && *settings->x509_ca_crl_contents
+                    && !creds->x509Credential.x509CACrlFile)
+                || (settings->x509_client_cert_contents && *settings->x509_client_cert_contents
+                    && !creds->x509Credential.x509ClientCertFile)
+                || (settings->x509_client_key_contents && *settings->x509_client_key_contents
+                    && !creds->x509Credential.x509ClientKeyFile)) {
+            free(creds->x509Credential.x509CACertFile);
+            free(creds->x509Credential.x509CACrlFile);
+            free(creds->x509Credential.x509ClientCertFile);
+            free(creds->x509Credential.x509ClientKeyFile);
+            free(creds);
+            return NULL;
+        }
+
+#ifdef rfbX509CrlVerifyAll
+        creds->x509Credential.x509CrlVerifyMode =
+            creds->x509Credential.x509CACrlFile
+                ? rfbX509CrlVerifyAll : rfbX509CrlVerifyNone;
+#endif
+
+        return creds;
+
     }
 
     guac_client_abort(gc, GUAC_PROTOCOL_STATUS_SERVER_ERROR,
