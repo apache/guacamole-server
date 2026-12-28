@@ -261,6 +261,16 @@ static void copy_value(char *dst, size_t size, const char *src)
 static void config_defaults(Config *c)
 {
     memset(c, 0, sizeof(*c));
+
+    /* Retention, cross-login attachment and previews require explicit opt-in. */
+    c->persistence_disabled = 1;
+    c->same_login_only = 1;
+    c->thumbnails_disabled = 1;
+
+    /* Restrict ad-hoc connections to endpoint and login information.
+     * Additional protocol parameters require administrator opt-in. */
+    copy_value(c->quickconnect_allowed, sizeof(c->quickconnect_allowed),
+            "hostname,port,username,password");
     copy_value(c->properties, sizeof(c->properties), "/etc/guacamole/guacamole.properties");
     copy_value(c->web_root, sizeof(c->web_root), "/usr/local/share/guac-lite/web");
     copy_value(c->protocols_dir, sizeof(c->protocols_dir), "/usr/local/share/guac-lite/protocols");
@@ -2439,7 +2449,25 @@ static char *api_route_impl(App *app, struct lws *wsi, const char *request_path,
         if (!strcmp(parts[4], "connections") && n == 6 && (!strcmp(method, "PUT") || !strcmp(method, "DELETE"))) return connection_mutate(app, t->user_id, method, parts[5], body, status);
         if (!strcmp(parts[4], "connections") && n == 5) return connections_json(app, t->user_id);
         if (!strcmp(parts[4], "connections") && n == 6) return connection_json(app, t->user_id, parts[5]);
-        if (!strcmp(parts[4], "connections") && n == 7 && !strcmp(parts[6], "parameters")) return connection_parameters_json(app, t->user_id, parts[5]);
+        /* Stored parameters may contain credentials. Opening a tunnel
+         * only requires READ and obtains its settings internally. */
+        if (n == 7 && !strcmp(parts[6], "parameters") &&
+                (!strcmp(parts[4], "connections") || !strcmp(parts[4], "sharingProfiles"))) {
+            int profile = !strcmp(parts[4], "sharingProfiles");
+            if (strcmp(method, "GET")) {
+                *status = 405;
+                return error_json("Method not allowed.");
+            }
+            int allowed = profile
+                    ? can_modify_sharing_profile(app, t->user_id, parts[5], "UPDATE")
+                    : can_modify_connection(app, t->user_id, parts[5], "UPDATE");
+            if (!allowed) {
+                *status = 403;
+                return error_json("Permission denied.");
+            }
+            return profile ? sharing_profile_parameters_json(app, t->user_id, parts[5])
+                           : connection_parameters_json(app, t->user_id, parts[5]);
+        }
         if (!strcmp(parts[4], "connections") && n == 7 && !strcmp(parts[6], "history") && !strcmp(method, "GET")) return connection_history_json(app, t->user_id, parts[5]);
         if (!strcmp(parts[4], "history") && n == 6 && !strcmp(parts[5], "connections") && !strcmp(method, "GET")) return connection_history_json(app, t->user_id, NULL);
         if (!strcmp(parts[4], "users") && n == 5 && !strcmp(method, "POST")) return user_mutate(app, t->user_id, method, NULL, body, status);
@@ -2484,7 +2512,6 @@ static char *api_route_impl(App *app, struct lws *wsi, const char *request_path,
         if (!strcmp(parts[4], "sharingProfiles") && n == 6 && (!strcmp(method, "PUT") || !strcmp(method, "DELETE"))) return sharing_profile_mutate(app, t->user_id, method, parts[5], body, status);
         if (!strcmp(parts[4], "sharingProfiles") && n == 5 && !strcmp(method, "GET")) return sharing_profiles_json(app, t->user_id);
         if (!strcmp(parts[4], "sharingProfiles") && n == 6 && !strcmp(method, "GET")) { char *result = sharing_profile_json(app, t->user_id, parts[5]); if (!result) *status = 404; return result; }
-        if (!strcmp(parts[4], "sharingProfiles") && n == 7 && !strcmp(parts[6], "parameters") && !strcmp(method, "GET")) { char *result = sharing_profile_parameters_json(app, t->user_id, parts[5]); if (!result) *status = 404; return result; }
         if (n == 5) return strdup("{}");
     }
     *status = 404; return error_json("Resource not found.");

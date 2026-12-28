@@ -133,9 +133,9 @@ def main(mode="default"):
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
         settings = {
-            "default": "",
-            "disabled": "session-persistence: false\n",
-            "limited": ("max-sessions-per-user: 1\nsession-cross-browser: false\n"
+            "default": "session-persistence: true\nsession-cross-browser: true\nsession-thumbnails: true\n",
+            "disabled": "",
+            "limited": ("session-persistence: true\nmax-sessions-per-user: 1\nsession-cross-browser: false\n"
                         "session-thumbnails: false\ndetached-session-timeout-seconds: 3\n")
         }
         (work / "properties").write_text(
@@ -203,7 +203,7 @@ def main(mode="default"):
             with urllib.request.urlopen(base + "/session-policy.js", timeout=3) as response:
                 flags = response.read().decode()
                 assert 'persistent:' + str(mode != "disabled").lower() in flags
-                assert 'thumbnails:' + str(mode != "limited").lower() in flags
+                assert 'thumbnails:' + str(mode == "default").lower() in flags
                 assert response.headers['Cache-Control'] == 'no-store'
             conn, uuid = connect()
             if mode != "default":

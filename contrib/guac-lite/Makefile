@@ -15,42 +15,46 @@
 # specific language governing permissions and limitations
 # under the License.
 
-CC ?= gcc
-CFLAGS := $(filter-out -O% -g -g%,$(CFLAGS)) \
-	-Os -flto -ffunction-sections -fdata-sections \
-	-fomit-frame-pointer -fno-unwind-tables -fno-asynchronous-unwind-tables \
-	-DNDEBUG -pipe -std=c17 -Wall -Wextra -Wpedantic $(EXTRA_CFLAGS)
+CC ?= cc
+PKG_CONFIG ?= pkg-config
+PYTHON ?= python3
+CFLAGS ?= -Os
 PACKAGES = libwebsockets json-c openssl sqlite3
-CPPFLAGS += $(shell pkg-config --cflags $(PACKAGES))
-LDFLAGS := $(filter-out -g -g%,$(LDFLAGS)) \
-	-flto -Wl,--gc-sections -Wl,--strip-all $(EXTRA_LDFLAGS)
-LDLIBS += $(shell pkg-config --libs $(PACKAGES)) -pthread
-
-PREFIX ?= /usr/local
+LITE_CFLAGS = -std=c17 -Wall -Wextra -Wpedantic -pthread $(EXTRA_CFLAGS)
+LITE_CPPFLAGS = $(shell $(PKG_CONFIG) --cflags $(PACKAGES))
+LITE_LIBS = $(shell $(PKG_CONFIG) --libs $(PACKAGES)) -pthread
 TARGET = guac-lite
 SRC = src/guac-lite.c src/db-sqlite.c
 
-.PHONY: all check quick-check session-check api-check db-check
+.PHONY: all api-check check clean db-check dependencies quick-check session-check
 
 all: $(TARGET)
 
-$(TARGET): $(SRC)
-	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $(SRC) $(LDFLAGS) $(LDLIBS)
+dependencies:
+	@$(PKG_CONFIG) --print-errors --exists $(PACKAGES)
+
+$(TARGET) quick-check session-check db-check: | dependencies
+
+$(TARGET): $(SRC) src/db.h Makefile
+	$(CC) $(LITE_CPPFLAGS) $(CPPFLAGS) $(LITE_CFLAGS) $(CFLAGS) -o $@ $(SRC) $(LDFLAGS) $(EXTRA_LDFLAGS) $(LITE_LIBS) $(LDLIBS)
 
 check: $(TARGET) quick-check session-check api-check db-check
 
 api-check: $(TARGET)
-	python3 tests/api_regression.py ./$(TARGET)
+	$(PYTHON) tests/api_regression.py ./$(TARGET)
 
 db-check:
-	$(CC) $(CFLAGS) $(CPPFLAGS) -o ./guac-lite-db-test tests/db-results.c $(LDFLAGS) $(LDLIBS)
+	$(CC) $(LITE_CPPFLAGS) $(CPPFLAGS) $(LITE_CFLAGS) $(CFLAGS) -o ./guac-lite-db-test tests/db-results.c $(LDFLAGS) $(EXTRA_LDFLAGS) $(LITE_LIBS) $(LDLIBS)
 	./guac-lite-db-test
 
 quick-check:
-	$(CC) $(CFLAGS) $(CPPFLAGS) -o ./guac-lite-quickconnect-test tests/quickconnect.c src/db-sqlite.c $(LDFLAGS) $(LDLIBS)
+	$(CC) $(LITE_CPPFLAGS) $(CPPFLAGS) $(LITE_CFLAGS) $(CFLAGS) -o ./guac-lite-quickconnect-test tests/quickconnect.c src/db-sqlite.c $(LDFLAGS) $(EXTRA_LDFLAGS) $(LITE_LIBS) $(LDLIBS)
 	./guac-lite-quickconnect-test
 
 session-check: $(TARGET)
-	$(CC) $(CFLAGS) $(CPPFLAGS) -o ./guac-lite-session-test tests/session-lifecycle.c src/db-sqlite.c $(LDFLAGS) $(LDLIBS)
+	$(CC) $(LITE_CPPFLAGS) $(CPPFLAGS) $(LITE_CFLAGS) $(CFLAGS) -o ./guac-lite-session-test tests/session-lifecycle.c src/db-sqlite.c $(LDFLAGS) $(EXTRA_LDFLAGS) $(LITE_LIBS) $(LDLIBS)
 	./guac-lite-session-test
-	python3 tests/session_lifecycle.py ./$(TARGET)
+	$(PYTHON) tests/session_lifecycle.py ./$(TARGET)
+
+clean:
+	$(RM) $(TARGET) guac-lite-db-test guac-lite-quickconnect-test guac-lite-session-test

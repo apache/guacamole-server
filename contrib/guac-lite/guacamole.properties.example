@@ -25,7 +25,8 @@ sqlite-path=/var/lib/guac-lite/guac-lite.db
 guacd-hostname=127.0.0.1
 guacd-port=4822
 # Optional parameter filters for Quick Connect.
-# quickconnect-allowed-parameters=
+# Additional parameters require explicit approval. An empty list allows all.
+quickconnect-allowed-parameters=hostname,port,username,password
 # quickconnect-denied-parameters=enable-drive,create-drive-path,drive-name,drive-path,recording-path,recording-name,typescript-path
 
 # Session policy for the development client and native service.

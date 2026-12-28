@@ -50,6 +50,9 @@ def main():
         db.execute("INSERT INTO guacamole_connection(connection_name,protocol,parent_id) VALUES('original','ssh',2)")
         db.execute("INSERT INTO guacamole_connection_permission VALUES(2,1,'READ')")
         db.execute("INSERT INTO guacamole_connection_parameter VALUES(1,'hostname','original-host')")
+        db.execute("INSERT INTO guacamole_sharing_profile VALUES(1,'profile',1)")
+        db.execute("INSERT INTO guacamole_sharing_profile_permission VALUES(2,1,'READ')")
+        db.execute("INSERT INTO guacamole_sharing_profile_parameter VALUES(1,'password','fixture')")
         db.executemany("INSERT INTO guacamole_connection_history(user_id,username,connection_id,connection_name,start_date) "
                        "VALUES(1,'admin',1,?,'2020-01-02 03:04:05')", [(f"history-{i}",) for i in range(1500)])
         db.execute("CREATE TRIGGER fail_parameter BEFORE INSERT ON guacamole_connection_parameter "
@@ -90,6 +93,10 @@ def main():
 
                 token = request("POST", "/api/tokens", {"username": "admin", "password": "test"}, form=True)["authToken"]
                 prefix = "/api/session/data/sqlite"
+                paths = [prefix + "/" + kind + "/1/parameters"
+                         for kind in ("connections", "sharingProfiles")]
+                assert request("GET", paths[0])["hostname"] == "original-host"
+                assert request("GET", paths[1])["password"] == "fixture"
                 for index in range(20):
                     name = f"team-{index}-é"
                     result = request("POST", prefix + "/userGroups", {"identifier": name})
@@ -135,6 +142,16 @@ def main():
                 print("Quick Connect credentials, duplicate parameters, and IPv6 passed", flush=True)
 
                 token = request("POST", "/api/tokens", {"username": "reader", "password": "test"}, form=True)["authToken"]
+                for path in paths:
+                    request("GET", path, expected=403)
+                request("GET", quick + "/parameters", expected=404)
+                print("READ cannot disclose saved parameters or another login's Quick Connect data", flush=True)
+                db.execute("INSERT INTO guacamole_connection_permission VALUES(2,1,'UPDATE')")
+                db.execute("INSERT INTO guacamole_sharing_profile_permission VALUES(2,1,'UPDATE')")
+                db.commit()
+                assert request("GET", paths[0])["hostname"] == "original-host"
+                assert request("GET", paths[1])["password"] == "fixture"
+                print("UPDATE allows editing connection and profile parameters", flush=True)
                 tree = request("GET", prefix + "/connectionGroups/ROOT/tree")
                 assert tree["childConnectionGroups"][0]["childConnectionGroups"][0]["childConnections"][0]["identifier"] == "1"
                 print("readable connections remain visible under their ancestor folders", flush=True)

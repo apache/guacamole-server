@@ -34,6 +34,12 @@ int main(void)
     App app;
     memset(&app, 0, sizeof(app));
     config_defaults(&app.cfg);
+    CHECK(quick_parameter_allowed(&app, "hostname"));
+    CHECK(!quick_parameter_allowed(&app, "recording-path"));
+    CHECK(!quick_parameter_allowed(&app, "enable-drive"));
+
+    /* Exercise administrator overrides independently of the defaults. */
+    app.cfg.quickconnect_allowed[0] = '\0';
     copy_value(app.cfg.quickconnect_denied, sizeof(app.cfg.quickconnect_denied),
                "enable-drive,recording-path");
     pthread_mutex_init(&app.quick_lock, NULL);
