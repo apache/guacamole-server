@@ -36,6 +36,7 @@
 #include <unistd.h>
 
 
+#ifdef ENABLE_VNC_X509
 /**
  * Writes the given X509/VeNCrypt PEM data to a temporary file for
  * libvncclient, which accepts these credentials only as file paths.
@@ -119,6 +120,7 @@ static char* guac_vnc_get_x509_file(guac_client* gc, const char* path,
     return guac_strdup(*temp_file);
 
 }
+#endif
 
 char* guac_vnc_get_password(rfbClient* client) {
     guac_client* gc = rfbClientGetClientData(client, GUAC_VNC_CLIENT_KEY);
@@ -196,11 +198,12 @@ rfbCredential* guac_vnc_get_credentials(rfbClient* client, int credentialType) {
         
     }
 
+#ifdef ENABLE_VNC_X509
     /* Handle request for X509/VeNCrypt credentials. libvncclient requests
        these before continuing to username/password credentials for security
        types like X509Plain. */
     if (credentialType == rfbCredentialTypeX509) {
-        rfbCredential *creds = malloc(sizeof(rfbCredential));
+        rfbCredential* creds = calloc(1, sizeof(rfbCredential));
 
         if (creds == NULL)
             return NULL;
@@ -238,7 +241,8 @@ rfbCredential* guac_vnc_get_credentials(rfbClient* client, int credentialType) {
             return NULL;
         }
 
-#ifdef rfbX509CrlVerifyAll
+#ifdef ENABLE_VNC_X509_CRL_MODE
+        /* Check the full chain only when a CRL was explicitly supplied. */
         creds->x509Credential.x509CrlVerifyMode =
             creds->x509Credential.x509CACrlFile
                 ? rfbX509CrlVerifyAll : rfbX509CrlVerifyNone;
@@ -247,6 +251,7 @@ rfbCredential* guac_vnc_get_credentials(rfbClient* client, int credentialType) {
         return creds;
 
     }
+#endif
 
     guac_client_abort(gc, GUAC_PROTOCOL_STATUS_SERVER_ERROR,
             "Unsupported credential type requested.");

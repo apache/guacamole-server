@@ -57,6 +57,7 @@ typedef struct guac_vnc_settings {
      */
     char* password;
 
+#ifdef ENABLE_VNC_X509
     /**
      * The CA certificate file to use for X509/VeNCrypt authentication.
      */
@@ -116,6 +117,7 @@ typedef struct guac_vnc_settings {
      * Temporary client private key file generated from PEM contents, if any.
      */
     char* x509_client_key_temp_file;
+#endif
 
     /**
      * Disable the VNC client messages to request that the remote (server)
