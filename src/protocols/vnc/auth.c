@@ -29,8 +29,10 @@
 #include <rfb/rfbclient.h>
 #include <rfb/rfbproto.h>
 
-#include <pthread.h>
 #include <errno.h>
+#include <limits.h>
+#include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -40,6 +42,9 @@
 /**
  * Writes the given X509/VeNCrypt PEM data to a temporary file for
  * libvncclient, which accepts these credentials only as file paths.
+ * The daemon administrator may select a private directory via TMPDIR.
+ * The library opens the path after this callback returns, so the file
+ * must remain linked until the connection settings are released.
  *
  * @param gc
  *     The Guacamole client associated with the current connection.
@@ -57,7 +62,20 @@ static char* guac_vnc_write_x509_temp_file(guac_client* gc,
     if (contents == NULL || contents[0] == '\0')
         return NULL;
 
-    char path[] = "/tmp/guacamole-vnc-x509-XXXXXX";
+    const char* directory = getenv("TMPDIR");
+    if (directory == NULL || directory[0] == '\0')
+        directory = "/tmp";
+
+    char path[PATH_MAX];
+    int size = snprintf(path, sizeof(path), "%s/guacamole-vnc-x509-XXXXXX",
+            directory);
+    if (directory[0] != '/' || size < 0 || (size_t) size >= sizeof(path)) {
+        guac_client_log(gc, GUAC_LOG_WARNING,
+                "Invalid temporary directory for X.509 credentials.");
+        return NULL;
+    }
+
+    /* mkstemp() creates the file exclusively with owner-only access. */
     int fd = mkstemp(path);
 
     if (fd < 0) {
@@ -106,7 +124,7 @@ static char* guac_vnc_write_x509_temp_file(guac_client* gc,
  *
  * @return
  *     A newly allocated credential file path, or NULL if neither path nor
- *     contents were provided.
+ *     contents were provided or the temporary file could not be created.
  */
 static char* guac_vnc_get_x509_file(guac_client* gc, const char* path,
         const char* contents, char** temp_file) {
