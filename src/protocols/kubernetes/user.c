@@ -103,7 +103,8 @@ int guac_kubernetes_user_leave_handler(guac_user* user) {
         (guac_kubernetes_client*) user->client->data;
 
     /* Remove the user from the terminal */
-    guac_terminal_remove_user(kubernetes_client->term, user);
+    if (kubernetes_client->term != NULL)
+        guac_terminal_remove_user(kubernetes_client->term, user);
 
     /* Free settings if not owner (owner settings will be freed with client) */
     if (!user->owner) {
