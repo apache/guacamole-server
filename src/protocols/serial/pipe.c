@@ -244,7 +244,8 @@ int guac_serial_pipe_handler(guac_user* user, guac_stream* stream,
 
     /* Redirect STDIN if pipe has required name */
     if (strcmp(name, GUAC_SERIAL_STDIN_PIPE_NAME) == 0) {
-        guac_terminal_send_stream(serial_client->term, user, stream);
+        if (serial_client->term != NULL)
+            guac_terminal_send_stream(serial_client->term, user, stream);
         return 0;
     }
 

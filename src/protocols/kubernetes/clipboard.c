@@ -32,6 +32,10 @@ int guac_kubernetes_clipboard_handler(guac_user* user, guac_stream* stream,
     guac_kubernetes_client* kubernetes_client =
         (guac_kubernetes_client*) client->data;
 
+    /* Skip if terminal not yet ready */
+    if (kubernetes_client->term == NULL)
+        return 0;
+
     /* Clear clipboard and prepare for new data */
     guac_terminal_clipboard_reset(kubernetes_client->term, mimetype);
 
@@ -56,6 +60,10 @@ int guac_kubernetes_clipboard_blob_handler(guac_user* user,
     /* Report clipboard blob within recording */
     if (kubernetes_client->recording != NULL)
         guac_recording_report_clipboard_blob(kubernetes_client->recording, stream, data, length);
+
+    /* Skip if terminal not yet ready */
+    if (kubernetes_client->term == NULL)
+        return 0;
 
     /* Append new data */
     guac_terminal_clipboard_append(kubernetes_client->term, data, length);
