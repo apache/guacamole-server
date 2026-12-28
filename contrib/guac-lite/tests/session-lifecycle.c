@@ -1,3 +1,22 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
 /* Deterministically exercise the output-wait/detach interleaving. */
 #define _GNU_SOURCE
 #include <pthread.h>
@@ -106,8 +125,30 @@ static void check_failed_reattach_unlocks_registry(App *app)
     CHECK(!app->tunnels);
 }
 
+/**
+ * Exercise wraparound, growth while wrapped, overflow and a full drain.
+ */
+static void check_output_queue(void)
+{
+    Tunnel t = {0};
+    unsigned char data[80000], out[80000];
+    for (size_t i = 0; i < sizeof(data); i++)
+        data[i] = (unsigned char) (i % 251);
+    CHECK(!output_append(&t, data, 60000));
+    output_read(&t, out, 12000);
+    CHECK(!output_append(&t, data + 60000, 12000));
+    CHECK(t.queue_head == 12000 && t.queue_cap == 65536);
+    CHECK(output_append(&t, data, GUAC_MAX_QUEUE) == -1);
+    CHECK(!output_append(&t, data + 72000, 8000));
+    output_read(&t, out + 12000, 68000);
+    CHECK(!memcmp(data, out, sizeof(data)));
+    CHECK(!t.queue_len && !t.queue_head);
+    free(t.queue);
+}
+
 int main(void)
 {
+    check_output_queue();
     alarm(15);
     App app = {0};
     pthread_mutex_init(&app.tunnel_lock, NULL);

@@ -1,3 +1,22 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
 #define _GNU_SOURCE
 
 /*
@@ -127,6 +146,8 @@ struct Tunnel {
     int skip_partial_output;
     int history_finished;
     unsigned char *queue;
+    /** Offset of the first unread byte in the circular output queue. */
+    size_t queue_head;
     size_t queue_len;
     size_t queue_cap;
     unsigned char pong[256];
@@ -2820,13 +2841,68 @@ static void tunnel_output_consume(Tunnel *t, const unsigned char *data,
     }
 }
 
+/**
+ * Remove bytes from the tunnel output queue while holding its lock. The
+ * caller must request at most the number of unread bytes.
+ *
+ * @param t The tunnel whose output is being drained.
+ * @param dst Buffer receiving the bytes in wire order.
+ * @param len Number of bytes to consume.
+ */
+static void output_read(Tunnel *t, unsigned char *dst, size_t len)
+{
+    if (!len) return;
+    size_t first = t->queue_cap - t->queue_head;
+    if (first > len) first = len;
+    memcpy(dst, t->queue + t->queue_head, first);
+    if (len > first) memcpy(dst + first, t->queue, len - first);
+    t->queue_len -= len;
+    t->queue_head = t->queue_len ? (t->queue_head + len) % t->queue_cap : 0;
+}
+
+/**
+ * Append to a locked tunnel's output queue. Existing bytes move only when
+ * the buffer grows. Allocation failure leaves the unread data intact.
+ *
+ * @param t The destination tunnel.
+ * @param data Source bytes, outside the queue.
+ * @param len Number of bytes to append.
+ * @return Zero on success, or -1 on overflow or allocation failure.
+ */
+static int output_append(Tunnel *t, const unsigned char *data, size_t len)
+{
+    if (!len) return 0;
+    if (len > GUAC_MAX_QUEUE - t->queue_len) return -1;
+    size_t needed = t->queue_len + len;
+    if (needed > t->queue_cap) {
+        size_t cap = t->queue_cap ? t->queue_cap : 65536;
+        while (cap < needed)
+            cap = cap > GUAC_MAX_QUEUE / 2 ? GUAC_MAX_QUEUE : cap * 2;
+        unsigned char *grown = malloc(cap);
+        if (!grown) return -1;
+        size_t unread = t->queue_len;
+        output_read(t, grown, unread);
+        free(t->queue);
+        t->queue = grown;
+        t->queue_len = unread;
+        t->queue_cap = cap;
+    }
+    size_t tail = (t->queue_head + t->queue_len) % t->queue_cap;
+    size_t first = t->queue_cap - tail;
+    if (first > len) first = len;
+    memcpy(t->queue + tail, data, first);
+    if (len > first) memcpy(t->queue, data + first, len - first);
+    t->queue_len += len;
+    return 0;
+}
+
 static int tunnel_queue_detached_locked(Tunnel *t,
                                         const unsigned char *data, size_t len)
 {
     for (size_t i = 0; i < len; i++) {
         /* Bound detached-session memory.  Resume at the next instruction. */
         if (t->queue_len >= GUAC_OUTPUT_HIGH_WATERMARK) {
-            t->queue_len = 0;
+            t->queue_head = t->queue_len = 0;
             t->replay_buffering = 0;
         }
 
@@ -2837,8 +2913,7 @@ static int tunnel_queue_detached_locked(Tunnel *t,
             continue;
         }
 
-        if (append_bytes(&t->queue, &t->queue_len, &t->queue_cap,
-                         data + i, 1))
+        if (output_append(t, data + i, 1))
             return -1;
         tunnel_output_consume(t, data + i, 1);
     }
@@ -2875,8 +2950,7 @@ static int tunnel_queue(Tunnel *t, const unsigned char *data, size_t len)
     if (t->detached)
         failed = t->stop || tunnel_queue_detached_locked(t, data, len);
     else {
-        failed = t->stop || append_bytes(&t->queue, &t->queue_len,
-                                          &t->queue_cap, data, len);
+        failed = t->stop || output_append(t, data, len);
         if (!failed)
             tunnel_output_consume(t, data, len);
     }
@@ -3092,7 +3166,7 @@ static Tunnel *tunnel_reattach(App *app, const char *uuid, Token *session,
                 }
                 old->tunnel = NULL;
                 lws_set_timeout(t->wsi, PENDING_TIMEOUT_USER_OK, LWS_TO_KILL_ASYNC);
-                t->queue_len = 0;
+                t->queue_head = t->queue_len = 0;
                 t->replay_buffering = t->output_boundary;
                 pthread_cond_broadcast(&t->output_cond);
             }
@@ -3527,7 +3601,7 @@ static void tunnel_detach(Tunnel *t)
         t->expires_at.tv_sec += t->app->cfg.detached_timeout;
         t->input_len = 0;
         t->pong_len = 0;
-        t->queue_len = 0;
+        t->queue_head = t->queue_len = 0;
         t->skip_partial_output = 0;
         t->replay_buffering = !t->output_invalid && t->output_boundary;
         pthread_cond_broadcast(&t->input_cond);
@@ -3703,9 +3777,7 @@ static int ws_callback(struct lws *wsi, enum lws_callback_reasons reason, void *
         }
 
         if (n && !pong) {
-            memcpy(data + LWS_PRE, t->queue, n);
-            memmove(t->queue, t->queue + n, t->queue_len - n);
-            t->queue_len -= n;
+            output_read(t, data + LWS_PRE, n);
             pthread_cond_broadcast(&t->output_cond);
         }
         closed = t->upstream_closed && !t->queue_len && !t->reattach_uuid_len &&
