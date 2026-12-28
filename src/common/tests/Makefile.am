@@ -41,6 +41,7 @@ noinst_HEADERS =               \
 test_common_SOURCES =          \
     iconv/convert.c            \
     iconv/convert-test-data.c  \
+    json/object.c              \
     rect/clip_and_split.c      \
     rect/constrain.c           \
     rect/expand_to_grid.c      \
