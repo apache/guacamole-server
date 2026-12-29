@@ -1007,6 +1007,10 @@ static int guac_rdp_handle_connection(guac_client* client) {
 
         while (poll_result > 0 && events_ok && !connection_closing) {
 
+            /* Input events also end the wait, and will continue to do so until
+             * they have been handled */
+            guac_rdp_handle_input_events(rdp_client);
+
             events_ok = guac_rdp_handle_events(rdp_client);
             if (events_ok) {
 #ifdef HAVE_DISCONNECT_CONTEXT
