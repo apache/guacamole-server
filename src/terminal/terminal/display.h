@@ -231,6 +231,9 @@ typedef struct guac_terminal_display {
      */
     bool unflushed_set;
 
+    /** Bounded cache of rendered glyphs for the current font. */
+    struct guac_terminal_glyph* glyphs;
+
 } guac_terminal_display;
 
 /**
