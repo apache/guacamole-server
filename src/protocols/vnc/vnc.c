@@ -400,6 +400,22 @@ static rfbBool guac_vnc_handle_messages(guac_client* client) {
     /* Actually handle messages (this may result in drawing to the
      * guac_display, resizing the display buffer, etc.) */
     rfbBool retval = HandleRFBServerMessage(rfb_client);
+    /* If the framebuffer was reallocated while processing a message, a full redraw should be
+    requested from the server. The guac_novnc_malloc_framebuffer() function has already
+    updated the source context and marked the entire new frame as requiring an update; 
+    this request ensures that these pixels are actually transmitted. */
+    if (vnc_client->framebuffer_resized) {
+        vnc_client->framebuffer_resized = 0;
+        if (retval) {
+            pthread_mutex_lock(&(vnc_client->message_lock));
+            if (!SendFramebufferUpdateRequest(rfb_client, 0, 0, rfb_client->width, rfb_client->height, FALSE)) {
+                guac_client_log(client, GUAC_LOG_WARNING,
+                        "Failed to request a full screen update after resize.");
+            }
+            pthread_mutex_unlock(&(vnc_client->message_lock));
+        }
+
+    }
 
     /* Use the buffer of libvncclient directly if it matches the guac_display
      * format */
@@ -411,6 +427,14 @@ static rfbBool guac_vnc_handle_messages(guac_client* client) {
 
         /* Update bounds of pending frame to match those of RFB framebuffer */
         guac_rect_init(&context->bounds, 0, 0, rfb_client->width, rfb_client->height);
+       /* The frame buffer has not yet been sent to the client. We mark the entire layer as "dirty"—this ensures that areas
+        never rendered by the server are still transmitted as opaque black; 
+        otherwise, they might be mistakenly interpreted as a zero-initialized
+        previous frame and permanently excluded from the update process.*/
+        if (!vnc_client->framebuffer_attached) {
+            guac_rect_extend(&context->dirty, &context->bounds);
+            vnc_client->framebuffer_attached = 1;
+        }
 
     }
 
