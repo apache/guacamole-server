@@ -57,12 +57,22 @@ GCRY_THREAD_OPTION_PTHREAD_IMPL;
 
 /**
  * A list of all key exchange algorithms that are both FIPS-compliant, and
- * OpenSSL-supported. Note that "ext-info-c" is also included. While not a key
- * exchange algorithm per se, it must be in the list to ensure that the server
- * will send a SSH_MSG_EXT_INFO response, which is required to perform RSA key
- * upgrades.
+ * supported by libssh2 with OpenSSL.
+ *
+ * Note that "ext-info-c" and "kex-strict-c-v00@openssh.com" are also
+ * included. While not key exchange algorithms per se, they must be in the list
+ * as they are otherwise not announced to the server. "ext-info-c" ensures that
+ * the server will send a SSH_MSG_EXT_INFO response, which is required to
+ * perform RSA key upgrades. "kex-strict-c-v00@openssh.com" enables strict key
+ * exchange, the countermeasure for the Terrapin attack (CVE-2023-48795), in
+ * versions of libssh2 that implement it.
  */
-#define FIPS_COMPLIANT_KEX_ALGORITHMS "diffie-hellman-group-exchange-sha256,ext-info-c"
+#define FIPS_COMPLIANT_KEX_ALGORITHMS \
+    "diffie-hellman-group-exchange-sha256," \
+    "ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521," \
+    "diffie-hellman-group16-sha512,diffie-hellman-group18-sha512," \
+    "diffie-hellman-group14-sha256," \
+    "ext-info-c,kex-strict-c-v00@openssh.com"
 
 /**
  * A list of ciphers that are both FIPS-compliant, and OpenSSL-supported.
