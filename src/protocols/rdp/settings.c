@@ -1530,6 +1530,7 @@ void guac_rdp_push_settings(guac_client* client,
     /* Connection */
     freerdp_settings_set_string(rdp_settings, FreeRDP_ServerHostname, guac_strdup(guac_settings->hostname));
     freerdp_settings_set_uint32(rdp_settings, FreeRDP_ServerPort, guac_settings->port);
+    freerdp_settings_set_uint32(rdp_settings, FreeRDP_TcpAckTimeout, guac_settings->timeout * 1000);
 
     /* Session */
 
