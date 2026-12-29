@@ -33,6 +33,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 /* Client plugin arguments */
 const char* GUAC_VNC_CLIENT_ARGS[] = {
@@ -43,6 +44,16 @@ const char* GUAC_VNC_CLIENT_ARGS[] = {
     "encodings",
     GUAC_VNC_ARGV_USERNAME,
     GUAC_VNC_ARGV_PASSWORD,
+#ifdef ENABLE_VNC_X509
+    "x509-ca-cert",
+    "x509-ca-cert-contents",
+    "x509-ca-crl",
+    "x509-ca-crl-contents",
+    "x509-client-cert",
+    "x509-client-cert-contents",
+    "x509-client-key",
+    "x509-client-key-contents",
+#endif
     "swap-red-blue",
     "color-depth",
     "cursor",
@@ -149,6 +160,48 @@ enum VNC_ARGS_IDX {
      * The password to send to the VNC server if authentication is requested.
      */
     IDX_PASSWORD,
+
+#ifdef ENABLE_VNC_X509
+    /**
+     * The CA certificate file to use for X509/VeNCrypt authentication.
+     */
+    IDX_X509_CA_CERT,
+
+    /**
+     * The CA certificate PEM contents to use for X509/VeNCrypt authentication.
+     */
+    IDX_X509_CA_CERT_CONTENTS,
+
+    /**
+     * The CA CRL file to use for X509/VeNCrypt authentication.
+     */
+    IDX_X509_CA_CRL,
+
+    /**
+     * The CA CRL PEM contents to use for X509/VeNCrypt authentication.
+     */
+    IDX_X509_CA_CRL_CONTENTS,
+
+    /**
+     * The client certificate file to use for X509/VeNCrypt authentication.
+     */
+    IDX_X509_CLIENT_CERT,
+
+    /**
+     * The client certificate PEM contents to use for X509/VeNCrypt authentication.
+     */
+    IDX_X509_CLIENT_CERT_CONTENTS,
+
+    /**
+     * The client private key file to use for X509/VeNCrypt authentication.
+     */
+    IDX_X509_CLIENT_KEY,
+
+    /**
+     * The client private key PEM contents to use for X509/VeNCrypt authentication.
+     */
+    IDX_X509_CLIENT_KEY_CONTENTS,
+#endif
 
     /**
      * "true" if the red and blue components of each color should be swapped,
@@ -481,6 +534,40 @@ guac_vnc_settings* guac_vnc_parse_args(guac_user* user,
     settings->password =
         guac_user_parse_args_string(user, GUAC_VNC_CLIENT_ARGS, argv,
                 IDX_PASSWORD, NULL);
+
+#ifdef ENABLE_VNC_X509
+    settings->x509_ca_cert =
+        guac_user_parse_args_string(user, GUAC_VNC_CLIENT_ARGS, argv,
+                IDX_X509_CA_CERT, NULL);
+
+    settings->x509_ca_cert_contents =
+        guac_user_parse_args_string(user, GUAC_VNC_CLIENT_ARGS, argv,
+                IDX_X509_CA_CERT_CONTENTS, NULL);
+
+    settings->x509_ca_crl =
+        guac_user_parse_args_string(user, GUAC_VNC_CLIENT_ARGS, argv,
+                IDX_X509_CA_CRL, NULL);
+
+    settings->x509_ca_crl_contents =
+        guac_user_parse_args_string(user, GUAC_VNC_CLIENT_ARGS, argv,
+                IDX_X509_CA_CRL_CONTENTS, NULL);
+
+    settings->x509_client_cert =
+        guac_user_parse_args_string(user, GUAC_VNC_CLIENT_ARGS, argv,
+                IDX_X509_CLIENT_CERT, NULL);
+
+    settings->x509_client_cert_contents =
+        guac_user_parse_args_string(user, GUAC_VNC_CLIENT_ARGS, argv,
+                IDX_X509_CLIENT_CERT_CONTENTS, NULL);
+
+    settings->x509_client_key =
+        guac_user_parse_args_string(user, GUAC_VNC_CLIENT_ARGS, argv,
+                IDX_X509_CLIENT_KEY, NULL);
+
+    settings->x509_client_key_contents =
+        guac_user_parse_args_string(user, GUAC_VNC_CLIENT_ARGS, argv,
+                IDX_X509_CLIENT_KEY_CONTENTS, NULL);
+#endif
     
     /* Remote cursor */
     if (strcmp(argv[IDX_CURSOR], "remote") == 0) {
@@ -783,6 +870,33 @@ void guac_vnc_settings_free(guac_vnc_settings* settings) {
     guac_mem_free(settings->recording_name);
     guac_mem_free(settings->recording_path);
     guac_mem_free(settings->username);
+#ifdef ENABLE_VNC_X509
+    guac_mem_free(settings->x509_ca_cert);
+    guac_mem_free(settings->x509_ca_cert_contents);
+    guac_mem_free(settings->x509_ca_crl);
+    guac_mem_free(settings->x509_ca_crl_contents);
+    guac_mem_free(settings->x509_client_cert);
+    guac_mem_free(settings->x509_client_cert_contents);
+    guac_mem_free(settings->x509_client_key);
+    guac_mem_free(settings->x509_client_key_contents);
+
+    if (settings->x509_ca_cert_temp_file != NULL)
+        unlink(settings->x509_ca_cert_temp_file);
+
+    if (settings->x509_ca_crl_temp_file != NULL)
+        unlink(settings->x509_ca_crl_temp_file);
+
+    if (settings->x509_client_cert_temp_file != NULL)
+        unlink(settings->x509_client_cert_temp_file);
+
+    if (settings->x509_client_key_temp_file != NULL)
+        unlink(settings->x509_client_key_temp_file);
+
+    guac_mem_free(settings->x509_ca_cert_temp_file);
+    guac_mem_free(settings->x509_ca_crl_temp_file);
+    guac_mem_free(settings->x509_client_cert_temp_file);
+    guac_mem_free(settings->x509_client_key_temp_file);
+#endif
 
 #ifdef ENABLE_VNC_REPEATER
     /* Free VNC repeater settings */

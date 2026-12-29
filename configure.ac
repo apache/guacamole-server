@@ -771,6 +771,56 @@ then
     else
         AC_DEFINE([ENABLE_VNC_GENERIC_CREDENTIALS],,
                   [Whether support for generic VNC credentials is available.])
+
+        # The generic credential callback may exist without VeNCrypt or
+        # without a TLS backend. Check the actual credential API as well.
+        AC_CACHE_CHECK([for libvncclient X.509 credential support],
+            [guac_cv_vnc_x509], [
+            AC_COMPILE_IFELSE([AC_LANG_PROGRAM([[
+                #include <rfb/rfbclient.h>
+                #if !defined(LIBVNCSERVER_HAVE_GNUTLS) && !defined(LIBVNCSERVER_HAVE_LIBSSL)
+                #error No TLS backend
+                #endif
+            ]], [[
+                rfbCredential cred;
+                cred.x509Credential.x509CACertFile = NULL;
+                cred.x509Credential.x509CACrlFile = NULL;
+                cred.x509Credential.x509ClientCertFile = NULL;
+                cred.x509Credential.x509ClientKeyFile = NULL;
+                (void) cred;
+                (void) rfbCredentialTypeX509;
+                (void) rfbVeNCryptX509None;
+            ]])], [guac_cv_vnc_x509=yes], [guac_cv_vnc_x509=no])
+        ])
+
+        if test "x${guac_cv_vnc_x509}" = "xyes"
+        then
+            AC_DEFINE([ENABLE_VNC_X509],,
+                      [Whether libvncclient supports X.509 credentials.])
+
+            # Older versions accept a CRL file but lack an explicit mode.
+            AC_CACHE_CHECK([for libvncclient X.509 CRL verification modes],
+                [guac_cv_vnc_crl_mode], [
+                AC_COMPILE_IFELSE([AC_LANG_PROGRAM([[
+                    #include <rfb/rfbclient.h>
+                ]], [[
+                    rfbCredential cred;
+                    cred.x509Credential.x509CrlVerifyMode = rfbX509CrlVerifyAll;
+                    cred.x509Credential.x509CrlVerifyMode = rfbX509CrlVerifyNone;
+                    (void) cred;
+                ]])], [guac_cv_vnc_crl_mode=yes], [guac_cv_vnc_crl_mode=no])
+            ])
+
+            if test "x${guac_cv_vnc_crl_mode}" = "xyes"
+            then
+                AC_DEFINE([ENABLE_VNC_X509_CRL_MODE],,
+                          [Whether libvncclient exposes X.509 CRL verification modes.])
+            else
+                AC_MSG_WARN([No explicit X.509 CRL mode. CRL handling depends on libvncclient's TLS backend.])
+            fi
+        else
+            AC_MSG_WARN([No libvncclient X.509 credential support detected. Disabling VNC X.509 credentials.])
+        fi
     fi
 
 fi

@@ -57,6 +57,68 @@ typedef struct guac_vnc_settings {
      */
     char* password;
 
+#ifdef ENABLE_VNC_X509
+    /**
+     * The CA certificate file to use for X509/VeNCrypt authentication.
+     */
+    char* x509_ca_cert;
+
+    /**
+     * The CA certificate PEM contents to use for X509/VeNCrypt authentication.
+     */
+    char* x509_ca_cert_contents;
+
+    /**
+     * The CA CRL file to use for X509/VeNCrypt authentication.
+     */
+    char* x509_ca_crl;
+
+    /**
+     * The CA CRL PEM contents to use for X509/VeNCrypt authentication.
+     */
+    char* x509_ca_crl_contents;
+
+    /**
+     * The client certificate file to use for X509/VeNCrypt authentication.
+     */
+    char* x509_client_cert;
+
+    /**
+     * The client certificate PEM contents to use for X509/VeNCrypt authentication.
+     */
+    char* x509_client_cert_contents;
+
+    /**
+     * The client private key file to use for X509/VeNCrypt authentication.
+     */
+    char* x509_client_key;
+
+    /**
+     * The client private key PEM contents to use for X509/VeNCrypt authentication.
+     */
+    char* x509_client_key_contents;
+
+    /**
+     * Temporary CA certificate file generated from PEM contents, if any.
+     */
+    char* x509_ca_cert_temp_file;
+
+    /**
+     * Temporary CA CRL file generated from PEM contents, if any.
+     */
+    char* x509_ca_crl_temp_file;
+
+    /**
+     * Temporary client certificate file generated from PEM contents, if any.
+     */
+    char* x509_client_cert_temp_file;
+
+    /**
+     * Temporary client private key file generated from PEM contents, if any.
+     */
+    char* x509_client_key_temp_file;
+#endif
+
     /**
      * Disable the VNC client messages to request that the remote (server)
      * display resize to match the client resolution.

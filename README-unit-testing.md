@@ -87,3 +87,29 @@ With tests following the above naming convention in place, and with the
 necessary changes made to the applicable `Makefile.am`, all tests will be
 run automatically when `make check` is run.
 
+VNC credential checks
+---------------------
+
+With VNC enabled, run `make check` in the build directory for
+`src/protocols/vnc`. The local check exercises the credential callback
+without a network connection. It is skipped when the configured libvncclient
+does not support X.509. The test checks path precedence, private temporary
+files, reuse and cleanup, failures writing inline data, and explicit CRL
+mode selection where supported.
+
+After building the test program, run `python3 tests/handshake.py` from the
+same directory for an optional integration check in an in-tree build.
+This requires Python 3 with cryptography, Xtigervnc, tightvncpasswd, xauth
+and xdpyinfo. The script uses disposable credentials and loopback listeners.
+It expects acceptance of a trusted certificate with and without a clean
+revocation list, and rejection of an unrelated CA, a revoked certificate
+and an incorrect IP address. These results apply to the installed TLS
+backend. Older libraries may lack explicit CRL mode selection.
+
+For inline credentials, libvncclient opens the files by name. guacd uses
+mode 0600 files in its absolute TMPDIR or /tmp by default and removes them
+when connection settings are freed. Abrupt termination can leave files
+behind. Use a private temporary directory and clean stale files only after
+the associated processes have exited. Explicit paths take precedence and
+must refer to files on the guacd host. Only trusted connection editors
+should be able to choose those paths.

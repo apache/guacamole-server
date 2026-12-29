@@ -84,3 +84,11 @@ if ENABLE_PULSE
 libguac_client_vnc_la_LIBADD += @PULSE_LTLIB@
 endif
 
+EXTRA_DIST = tests/handshake.py
+
+# Exercise the actual VNC credential callback without a remote server.
+check_PROGRAMS = test-x509
+TESTS = $(check_PROGRAMS)
+test_x509_SOURCES = tests/x509.c
+test_x509_CFLAGS = $(libguac_client_vnc_la_CFLAGS) -I$(srcdir)
+test_x509_LDADD = libguac-client-vnc.la @LIBGUAC_LTLIB@ @VNC_LIBS@
