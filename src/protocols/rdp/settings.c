@@ -1554,6 +1554,11 @@ void guac_rdp_push_settings(guac_client* client,
     freerdp_settings_set_bool(rdp_settings, FreeRDP_FastPathInput, TRUE);
     freerdp_settings_set_bool(rdp_settings, FreeRDP_FastPathOutput, TRUE);
 
+    /* Do not request heartbeats, as guacd does not use them, and Windows may
+     * send a heartbeat out of order with other data if the display is resized
+     * without the Graphics Pipeline, which breaks the TLS connection */
+    freerdp_settings_set_bool(rdp_settings, FreeRDP_SupportHeartbeatPdu, FALSE);
+
     /* Enable RemoteFX / Graphics Pipeline */
     if (guac_settings->enable_gfx) {
 
@@ -1803,6 +1808,11 @@ void guac_rdp_push_settings(guac_client* client,
 
     rdp_settings->FastPathInput = TRUE;
     rdp_settings->FastPathOutput = TRUE;
+
+    /* Do not request heartbeats, as guacd does not use them, and Windows may
+     * send a heartbeat out of order with other data if the display is resized
+     * without the Graphics Pipeline, which breaks the TLS connection */
+    rdp_settings->SupportHeartbeatPdu = FALSE;
 
     /* Enable RemoteFX / Graphics Pipeline */
     if (guac_settings->enable_gfx) {
