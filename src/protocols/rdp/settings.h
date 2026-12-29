@@ -360,6 +360,15 @@ typedef struct guac_rdp_settings {
     int disable_paste;
 
     /**
+     * Whether pressing Ctrl+V before the RDP server has reported that a
+     * session was logged on should type the contents of the clipboard as
+     * keystrokes, rather than sending Ctrl+V. This allows text to be "pasted"
+     * into screens (such as the Windows sign-in and password change screens)
+     * which do not accept clipboard redirection.
+     */
+    int type_clipboard_before_logon;
+
+    /**
      * Whether line endings within the clipboard should be automatically
      * normalized to Unix-style newline characters.
      */

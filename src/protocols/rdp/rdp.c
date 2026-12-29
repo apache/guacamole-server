@@ -162,6 +162,44 @@ static BOOL rdp_freerdp_load_channels(freerdp* instance) {
 }
 
 /**
+ * Callback invoked by FreeRDP when the RDP server sends a Save Session Info
+ * PDU. The server sends this PDU when a user has logged on and a desktop
+ * session exists, but not while a pre-logon screen (such as the Windows
+ * sign-in or password change screen) is still being displayed, making it
+ * possible to tell the two apart.
+ *
+ * @param context
+ *     The rdpContext of the RDP session which received the PDU.
+ *
+ * @param type
+ *     The type of Save Session Info PDU that was received. This is not used.
+ *
+ * @param data
+ *     The data associated with the PDU. This is not used.
+ *
+ * @return
+ *     Always TRUE.
+ */
+#if FREERDP_VERSION_MAJOR >= 3
+static BOOL rdp_freerdp_save_session_info(rdpContext* context, UINT32 type,
+        const void* data) {
+#else
+static BOOL rdp_freerdp_save_session_info(rdpContext* context, UINT32 type,
+        void* data) {
+#endif
+
+    guac_client* client = ((rdp_freerdp_context*) context)->client;
+    guac_rdp_client* rdp_client = (guac_rdp_client*) client->data;
+
+    (void) type;
+    (void) data;
+
+    __atomic_store_n(&(rdp_client->session_info_received), 1, __ATOMIC_SEQ_CST);
+    return TRUE;
+
+}
+
+/**
  * Prepares the FreeRDP instance for connection by pushing Guacamole's
  * session-specific settings and registering the FreeRDP add-in provider. If
  * using a freerdp instance that does not expect a LoadChannels callback then
@@ -255,6 +293,9 @@ static BOOL rdp_freerdp_post_connect(freerdp* instance) {
 
     GUAC_RDP_CONTEXT(instance)->update->SurfaceFrameMarker = guac_rdp_gdi_surface_frame_marker;
     GUAC_RDP_CONTEXT(instance)->update->altsec->FrameMarker = guac_rdp_gdi_frame_marker;
+
+    /* Track whether the user has logged on */
+    GUAC_RDP_CONTEXT(instance)->update->SaveSessionInfo = rdp_freerdp_save_session_info;
 
     return TRUE;
 

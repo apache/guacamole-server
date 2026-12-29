@@ -147,6 +147,7 @@ const char* GUAC_RDP_CLIENT_ARGS[] = {
     "clipboard-buffer-size",
     "disable-copy",
     "disable-paste",
+    "type-clipboard-before-logon",
     
     "wol-send-packet",
     "wol-mac-addr",
@@ -692,6 +693,15 @@ enum RDP_ARGS_IDX {
      * using the clipboard. By default, clipboard access is not blocked.
      */
     IDX_DISABLE_PASTE,
+
+    /**
+     * Whether pressing Ctrl+V before the user has logged on to the remote
+     * desktop (for example, at the Windows sign-in or password change screens,
+     * which do not accept pasted text) should type the contents of the
+     * clipboard as keystrokes instead. If set to "true", this behavior is
+     * enabled. By default, Ctrl+V is always sent to the remote desktop as-is.
+     */
+    IDX_TYPE_CLIPBOARD_BEFORE_LOGON,
     
     /**
      * Whether or not to send the magic Wake-on-LAN (WoL) packet to the host
@@ -1352,6 +1362,11 @@ guac_rdp_settings* guac_rdp_parse_args(guac_user* user,
     settings->disable_paste =
         guac_user_parse_args_boolean(user, GUAC_RDP_CLIENT_ARGS, argv,
                 IDX_DISABLE_PASTE, 0);
+
+    /* Parse flag which types the clipboard as keystrokes before logon */
+    settings->type_clipboard_before_logon =
+        guac_user_parse_args_boolean(user, GUAC_RDP_CLIENT_ARGS, argv,
+                IDX_TYPE_CLIPBOARD_BEFORE_LOGON, 0);
 
     /* Normalize clipboard line endings to Unix format */
     if (strcmp(argv[IDX_NORMALIZE_CLIPBOARD], "unix") == 0) {

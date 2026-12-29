@@ -23,6 +23,7 @@
 #include "input.h"
 #include "guacamole/display.h"
 #include "keyboard.h"
+#include "keymap.h"
 #include "rdp.h"
 #include "settings.h"
 
@@ -220,6 +221,21 @@ static void guac_rdp_handle_key_event(guac_rdp_client* rdp_client,
 
     /* Skip if keyboard not yet ready */
     if (rdp_client->keyboard == NULL)
+        goto complete;
+
+    /* If enabled, type the clipboard as keystrokes in place of Ctrl+V while
+     * the RDP server is still showing a pre-logon screen, as these screens
+     * (such as the Windows sign-in and password change screens) do not accept
+     * pasted text */
+    if (rdp_client->settings->type_clipboard_before_logon
+            && pressed && (keysym == 'v' || keysym == 'V')
+            && !__atomic_load_n(&(rdp_client->session_info_received), __ATOMIC_SEQ_CST)
+            && (guac_rdp_keyboard_is_pressed(rdp_client->keyboard, GUAC_RDP_KEYSYM_LCTRL)
+                || guac_rdp_keyboard_is_pressed(rdp_client->keyboard, GUAC_RDP_KEYSYM_RCTRL))
+            && !guac_rdp_keyboard_is_pressed(rdp_client->keyboard, GUAC_RDP_KEYSYM_LALT)
+            && !guac_rdp_keyboard_is_pressed(rdp_client->keyboard, GUAC_RDP_KEYSYM_RALT)
+            && !guac_rdp_keyboard_is_pressed(rdp_client->keyboard, GUAC_RDP_KEYSYM_ALTGR)
+            && guac_rdp_keyboard_type_clipboard(rdp_client->keyboard))
         goto complete;
 
     /* Update keysym state */
