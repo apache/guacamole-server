@@ -105,7 +105,6 @@ EXTRA_DIST =                         \
     Dockerfile                       \
     LICENSE                          \
     NOTICE                           \
-    README-text-output.md            \
     bin/guacctl                      \
     doc/libguac/Doxyfile.in          \
     doc/libguac-terminal/Doxyfile.in \
