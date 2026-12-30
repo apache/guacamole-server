@@ -35,6 +35,7 @@
 #include <guacamole/mem.h>
 #include <guacamole/recording.h>
 #include <guacamole/socket.h>
+#include <guacamole/thread.h>
 
 /**
  * A pending join handler implementation that will synchronize the connection
@@ -113,11 +114,12 @@ int guac_telnet_client_free_handler(guac_client* client) {
         guac_recording_free(telnet_client->recording);
 
     /* Kill terminal */
-    guac_terminal_free(telnet_client->term);
+    if (telnet_client->term != NULL)
+        guac_terminal_free(telnet_client->term);
 
     /* Wait for and free telnet session, if connected */
     if (telnet_client->telnet != NULL) {
-        pthread_join(telnet_client->client_thread, NULL);
+        guac_thread_join(&telnet_client->client_thread, NULL);
         telnet_free(telnet_client->telnet);
     }
 

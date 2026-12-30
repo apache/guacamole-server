@@ -33,6 +33,10 @@ int guac_ssh_pipe_handler(guac_user* user, guac_stream* stream,
     guac_client* client = user->client;
     guac_ssh_client* ssh_client = (guac_ssh_client*) client->data;
 
+    /* Skip if terminal not yet ready */
+    if (ssh_client->term == NULL)
+        return 0;
+
     /* Redirect STDIN if pipe has required name */
     if (strcmp(name, GUAC_SSH_STDIN_PIPE_NAME) == 0) {
         guac_terminal_send_stream(ssh_client->term, user, stream);

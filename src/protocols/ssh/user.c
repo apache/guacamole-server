@@ -30,6 +30,7 @@
 #include <guacamole/argv.h>
 #include <guacamole/client.h>
 #include <guacamole/socket.h>
+#include <guacamole/thread.h>
 #include <guacamole/user.h>
 
 #include <pthread.h>
@@ -61,8 +62,8 @@ int guac_ssh_user_join_handler(guac_user* user, int argc, char** argv) {
         ssh_client->settings = settings;
 
         /* Start client thread */
-        if (pthread_create(&(ssh_client->client_thread), NULL,
-                    ssh_client_thread, (void*) client)) {
+        if (guac_thread_create(&ssh_client->client_thread,
+                    ssh_client_thread, (void*) client, "ssh-client")) {
             guac_client_abort(client, GUAC_PROTOCOL_STATUS_SERVER_ERROR,
                     "Unable to start SSH client thread");
             return 1;
@@ -105,7 +106,8 @@ int guac_ssh_user_leave_handler(guac_user* user) {
     guac_ssh_client* ssh_client = (guac_ssh_client*) user->client->data;
 
     /* Remove the user from the terminal */
-    guac_terminal_remove_user(ssh_client->term, user);
+    if (ssh_client->term != NULL)
+        guac_terminal_remove_user(ssh_client->term, user);
 
     /* Free settings if not owner (owner settings will be freed with client) */
     if (!user->owner) {

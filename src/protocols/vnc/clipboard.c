@@ -152,28 +152,22 @@ int guac_vnc_clipboard_end_handler(guac_user* user, guac_stream* stream) {
 
 #ifdef LIBVNC_CLIENT_HAS_EXTENDED_CLIPBOARD
     /*
-     * Guacamole stores clipboard text as UTF-8. The clipboard-encoding
-     * setting only applies to the classic VNC clipboard path, where text
-     * must be converted from UTF-8 to the configured wire encoding.
-     *
-     * If clipboard-encoding is UTF-8, try the Extended Clipboard  path first
-     * since it can send UTF-8 directly. Otherwise, or if that fails, fall
-     * back to classic clipboard conversion.
+     * Guacamole stores clipboard text as UTF-8, and the Extended Clipboard
+     * carries UTF-8 by definition, so it is tried first whenever the server
+     * announced it (SendClientCutTextUTF8() returns FALSE otherwise). The
+     * clipboard-encoding setting describes only the classic VNC clipboard,
+     * the fallback below, where text must be converted from UTF-8 to the
+     * configured wire encoding. Tying the Extended Clipboard to
+     * clipboard-encoding=UTF-8 would force a choice between Unicode on
+     * servers that support it and correct ISO 8859-1 on servers that do not.
      *
      * Text coming back from the VNC server follows the same idea in reverse:
      * classic clipboard text is decoded using clipboard-encoding, while
      * Extended Clipboard text is already UTF-8.
      */
-
-    const char* clipboard_encoding = vnc_client->settings->clipboard_encoding;
-    int use_utf8_clipboard = clipboard_encoding != NULL &&
-        strcmp(clipboard_encoding, "UTF-8") == 0;
-
-    if (use_utf8_clipboard) {
-        if (SendClientCutTextUTF8(rfb_client, vnc_client->clipboard->buffer,
-                    vnc_client->clipboard->length))
-            return 0;
-    }
+    if (SendClientCutTextUTF8(rfb_client, vnc_client->clipboard->buffer,
+                vnc_client->clipboard->length))
+        return 0;
 #endif
 
     /* Fall back to classic clipboard with encoding conversion */
@@ -254,6 +248,11 @@ void guac_vnc_cut_text_utf8(rfbClient* client, const char* text, int textlen) {
         return;
     }
 
+    /* Extended Clipboard text is NUL-terminated on the wire; the terminator
+     * is not part of the clipboard contents */
+    while (textlen > 0 && text[textlen - 1] == '\0')
+        textlen--;
+
     const char* input = text;
     char* output = received_data;
 
@@ -262,6 +261,16 @@ void guac_vnc_cut_text_utf8(rfbClient* client, const char* text, int textlen) {
      * with the Unicode replacement character (U+FFFD, ?) */
     guac_iconv(GUAC_READ_UTF8, &input, textlen,
             GUAC_WRITE_UTF8, &output, GUAC_COMMON_CLIPBOARD_MAX_LENGTH);
+
+    /* Extended Clipboard text uses CRLF line endings; the classic path
+     * delivers LF, so the same text is converted here */
+    char* out = received_data;
+    for (const char* in = received_data; in < output; in++) {
+        if (*in == '\r' && in + 1 < output && *(in + 1) == '\n')
+            continue;
+        *(out++) = *in;
+    }
+    output = out;
 
     /* Send converted data */
     guac_common_clipboard_reset(vnc_client->clipboard, "text/plain");

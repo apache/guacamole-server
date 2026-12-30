@@ -41,7 +41,20 @@ AC_PROG_LIBTOOL
 PKG_PROG_PKG_CONFIG()
 
 # Headers
-AC_CHECK_HEADERS([fcntl.h stdlib.h string.h sys/socket.h time.h sys/time.h syslog.h unistd.h cairo/cairo.h pngstruct.h])
+AC_CHECK_HEADERS(m4_normalize([
+    cairo/cairo.h
+    fcntl.h
+    pngstruct.h
+    stdlib.h
+    string.h
+    syslog.h
+    sys/prctl.h
+    sys/procctl.h
+    sys/socket.h
+    sys/time.h
+    time.h
+    unistd.h
+]))
 
 # Source characteristics
 AC_DEFINE([_GNU_SOURCE],   [1], [Uses GNU-specific APIs (if available)])
@@ -154,7 +167,62 @@ AC_SUBST(UUID_LIBS)
 AC_SUBST(CUNIT_LIBS)
 
 # Library functions
-AC_CHECK_FUNCS([clock_gettime gettimeofday memmove memset select strdup nanosleep prctl])
+AC_CHECK_FUNCS(m4_normalize([
+    accept4
+    clock_gettime
+    close_range
+    gettimeofday
+    memmove
+    memset
+    nanosleep
+    pipe2
+    prctl
+    select
+    strdup
+]))
+
+#
+# pthread_setname_np() variants
+#
+
+have_pthread_setname_np=no
+AC_MSG_CHECKING([whether a variant of pthread_setname_np() is available])
+
+# Three-argument variant accepting the thread, format string, and a single
+# argument for that format string (NetBSD-specific)
+if test "x$have_pthread_setname_np" = "xno"
+then
+    AC_COMPILE_IFELSE([AC_LANG_PROGRAM(
+        [[#include <pthread.h>]],
+        [[pthread_setname_np(pthread_self(), "%s", "test");]])],
+        [have_pthread_setname_np=three-argument
+        AC_DEFINE([HAVE_PTHREAD_SETNAME_NP_THREAD_FORMAT],,
+                  [Whether pthread_setname_np() accepts the thread, format string, and name])])
+fi
+
+# Two-argument variant accepting the thread and name (GNU libc, FreeBSD, MUSL)
+if test "x$have_pthread_setname_np" = "xno"
+then
+    AC_COMPILE_IFELSE([AC_LANG_PROGRAM(
+        [[#include <pthread.h>]],
+        [[pthread_setname_np(pthread_self(), "test");]])],
+        [have_pthread_setname_np=two-argument
+        AC_DEFINE([HAVE_PTHREAD_SETNAME_NP_THREAD_NAME],,
+                  [Whether pthread_setname_np() accepts the thread and name])])
+fi
+
+# Single-argument variant accepting only the name (MacOS-specific)
+if test "x$have_pthread_setname_np" = "xno"
+then
+    AC_COMPILE_IFELSE([AC_LANG_PROGRAM([
+        [#include <pthread.h>]],
+        [[pthread_setname_np("test");]])],
+        [have_pthread_setname_np=single-argument
+        AC_DEFINE([HAVE_PTHREAD_SETNAME_NP_NAME],,
+                  [Whether pthread_setname_np() accepts only the thread name])])
+fi
+
+AC_MSG_RESULT([$have_pthread_setname_np])
 
 AC_CHECK_DECL([png_get_io_ptr],
     [AC_DEFINE([HAVE_PNG_GET_IO_PTR],,
@@ -213,6 +281,10 @@ AC_SUBST([LIBGUAC_CLIENT_KUBERNETES_INCLUDE], '-I$(top_srcdir)/src/protocols/kub
 # RDP support
 AC_SUBST([LIBGUAC_CLIENT_RDP_LTLIB],   '$(top_builddir)/src/protocols/rdp/libguac-client-rdp.la')
 AC_SUBST([LIBGUAC_CLIENT_RDP_INCLUDE], '-I$(top_srcdir)/src/protocols/rdp')
+
+# SPICE support
+AC_SUBST([LIBGUAC_CLIENT_SPICE_LTLIB],   '$(top_builddir)/src/protocols/spice/libguac-client-spice.la')
+AC_SUBST([LIBGUAC_CLIENT_SPICE_INCLUDE], '-I$(top_srcdir)/src/protocols/spice')
 
 # Terminal emulator
 AC_SUBST([TERMINAL_LTLIB],   '$(top_builddir)/src/terminal/libguac-terminal.la')
@@ -559,6 +631,45 @@ AM_CONDITIONAL([ENABLE_VNC], [test "x${have_libvncserver}" = "xyes"])
 AC_SUBST(VNC_LIBS)
 
 #
+# spice-gtk (SPICE protocol support)
+#
+
+have_spice=disabled
+AC_ARG_WITH([spice],
+            [AS_HELP_STRING([--with-spice],
+                            [support SPICE @<:@default=check@:>@])],
+            [],
+            [with_spice=check])
+
+if test "x$with_spice" != "xno"
+then
+    have_spice=yes
+
+    # libguac-client-spice is built against the GObject-based SPICE client
+    # library provided by spice-gtk. PKG_CHECK_MODULES automatically defines
+    # and AC_SUBSTs SPICE_CFLAGS and SPICE_LIBS.
+    PKG_CHECK_MODULES([SPICE], [spice-client-glib-2.0 >= 0.38],,
+                      [have_spice=no])
+fi
+
+#
+# Optional shared-folder (WebDAV) support for SPICE via libphodav
+#
+
+have_phodav=no
+if test "x${have_spice}" = "xyes"
+then
+    PKG_CHECK_MODULES([PHODAV], [libphodav-3.0],
+                      [have_phodav=yes
+                       AC_DEFINE([ENABLE_SPICE_WEBDAV],,
+                                 [Whether SPICE shared-folder (WebDAV) support via libphodav is enabled.])],
+                      [have_phodav=no])
+fi
+
+AM_CONDITIONAL([ENABLE_SPICE], [test "x${have_spice}" = "xyes"])
+AM_CONDITIONAL([ENABLE_SPICE_WEBDAV], [test "x${have_phodav}" = "xyes"])
+
+#
 # Repeater support within libVNCServer
 #
 
@@ -789,6 +900,13 @@ then
     freerdp_version="(3.x)"
     have_freerdp=yes
     PKG_CHECK_MODULES([RDP], [freerdp3 freerdp-client3 winpr3],
+                      [# FreeRDP 3.x headers reference their own deprecated
+                       # members (pVerifyCertificate, codecs_free, etc.).
+                       # Treat them as system headers so warnings originating
+                       # within them do not fail the build or the configure
+                       # probes under -Werror. Deprecated usage within
+                       # Guacamole's own code is still diagnosed.
+                       RDP_CFLAGS=`echo "${RDP_CFLAGS}" | sed 's/\(^\| \)-I/\1-isystem /g'`]
                       [CPPFLAGS="${RDP_CFLAGS} -Werror $CPPFLAGS"]
                       [AS_IF([test "x${FREERDP_PLUGIN_DIR}" = "x"],
                              [FREERDP_PLUGIN_DIR="`$PKG_CONFIG --variable=libdir freerdp3`/freerdp3"])],
@@ -1101,6 +1219,56 @@ then
 fi
 if test "x${have_freerdp}" = "xyes"
 then
+    AC_MSG_CHECKING([whether FreeRDP supports RDPGFX surface area updates])
+    AC_COMPILE_IFELSE([AC_LANG_SOURCE([[
+        #include <freerdp/client/rdpgfx.h>
+        #include <freerdp/codec/color.h>
+        #include <freerdp/codec/region.h>
+        #include <freerdp/gdi/gdi.h>
+        #include <freerdp/gdi/gfx.h>
+
+        int main() {
+            RdpgfxClientContext* context = 0;
+            rdpGdi* gdi = 0;
+            gdiGfxSurface* surface = 0;
+
+            (void) context->GetSurfaceData(context, 0);
+            (void) gdi_graphics_pipeline_init_ex(gdi, context, 0, 0, 0);
+            (void) freerdp_image_copy_no_overlap(0, 0, 0, 0, 0, 0, 0,
+                    0, 0, 0, 0, 0, 0, 0);
+            (void) surface->windowId;
+            (void) surface->mappedWidth;
+            (void) surface->mappedHeight;
+            (void) surface->outputTargetWidth;
+            (void) surface->outputTargetHeight;
+
+            return 0;
+        }
+    ]])],
+    [AC_MSG_RESULT([yes])]
+    [AC_DEFINE([HAVE_RDPGFX_SURFACE_AREA_UPDATE],,
+               [Defined if FreeRDP supports RDPGFX surface area update callbacks])],
+    [AC_MSG_RESULT([no])])
+fi
+if test "x${have_freerdp}" = "xyes"
+then
+    AC_MSG_CHECKING([whether FreeRDP supports RDPGFX window surface updates])
+    AC_COMPILE_IFELSE([AC_LANG_SOURCE([[
+        #include <freerdp/client/rdpgfx.h>
+
+        int main() {
+            RdpgfxClientContext* context = 0;
+            context->UpdateWindowFromSurface = 0;
+            return 0;
+        }
+    ]])],
+    [AC_MSG_RESULT([yes])]
+    [AC_DEFINE([HAVE_RDPGFX_WINDOW_SURFACE_UPDATE],,
+               [Defined if FreeRDP supports RDPGFX updates for window-mapped surfaces])],
+    [AC_MSG_RESULT([no])])
+fi
+if test "x${have_freerdp}" = "xyes"
+then
     # Check whether FreeRDP 3.x requires const for GetPluginData
     AC_MSG_CHECKING([whether GetPluginData requires const for the returned args])
     AC_COMPILE_IFELSE([AC_LANG_SOURCE([[
@@ -1318,6 +1486,18 @@ fi
 AM_CONDITIONAL([ENABLE_TELNET], [test "x${have_libtelnet}"  = "xyes" \
                                    -a "x${have_terminal}" = "xyes"])
 
+# Serial console support. The core plugin (local devices and raw TCP) requires
+# only the terminal. The RFC2217 and Telnet network transports additionally
+# require libtelnet, and are compiled in only when Telnet support itself is
+# being built (ENABLE_TELNET), in which case ENABLE_SERIAL_RFC2217 is defined.
+# The serial plugin already requires the terminal, so this is equivalent to
+# libtelnet being available.
+AM_CONDITIONAL([ENABLE_SERIAL], [test "x${have_terminal}" = "xyes"])
+AM_COND_IF([ENABLE_TELNET],
+           [AC_DEFINE([ENABLE_SERIAL_RFC2217], [1],
+                      [Define if the RFC2217/Telnet serial transports
+                       are available])])
+
 AC_SUBST(TELNET_LIBS)
 
 #
@@ -1503,6 +1683,9 @@ AC_CONFIG_FILES([Makefile
                  src/protocols/kubernetes/tests/Makefile
                  src/protocols/rdp/Makefile
                  src/protocols/rdp/tests/Makefile
+                 src/protocols/serial/Makefile
+                 src/protocols/spice/Makefile
+                 src/protocols/spice/tests/Makefile
                  src/protocols/ssh/Makefile
                  src/protocols/telnet/Makefile
                  src/protocols/vnc/Makefile])
@@ -1515,6 +1698,8 @@ AC_OUTPUT
 AM_COND_IF([ENABLE_KUBERNETES], [build_kubernetes=yes], [build_kubernetes=no])
 AM_COND_IF([ENABLE_RDP],        [build_rdp=yes],        [build_rdp=no])
 AM_COND_IF([ENABLE_SSH],        [build_ssh=yes],        [build_ssh=no])
+AM_COND_IF([ENABLE_SERIAL],     [build_serial=yes],     [build_serial=no])
+AM_COND_IF([ENABLE_SPICE],      [build_spice=yes],      [build_spice=no])
 AM_COND_IF([ENABLE_TELNET],     [build_telnet=yes],     [build_telnet=no])
 AM_COND_IF([ENABLE_VNC],        [build_vnc=yes],        [build_vnc=no])
 
@@ -1566,6 +1751,8 @@ $PACKAGE_NAME version $PACKAGE_VERSION
      libswscale .......... ${have_libswscale}
      libtelnet ........... ${have_libtelnet}
      libVNCServer ........ ${have_libvncserver}
+     spice-gtk ........... ${have_spice}
+     libphodav ........... ${have_phodav}
      libvorbis ........... ${have_vorbis}
      libpulse ............ ${have_pulse}
      libwebsockets ....... ${have_libwebsockets}
@@ -1574,11 +1761,14 @@ $PACKAGE_NAME version $PACKAGE_VERSION
 
    Protocol support:
 
-      Kubernetes .... ${build_kubernetes}
-      RDP ........... ${build_rdp}
-      SSH ........... ${build_ssh}
-      Telnet ........ ${build_telnet}
-      VNC ........... ${build_vnc}
+      Kubernetes .......... ${build_kubernetes}
+      RDP ................. ${build_rdp}
+      SSH ................. ${build_ssh}
+      Serial .............. ${build_serial}
+      RFC2217 (serial) .... ${build_telnet}
+      SPICE ............... ${build_spice}
+      Telnet .............. ${build_telnet}
+      VNC ................. ${build_vnc}
 
    Services / tools:
 

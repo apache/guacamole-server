@@ -30,6 +30,7 @@
 #include "selection-point.h"
 
 #include <guacamole/flag.h>
+#include <guacamole/thread.h>
 
 /**
  * The bitwise flag set on the modified flag of guac_terminal when the terminal
@@ -107,7 +108,7 @@ struct guac_terminal {
     /**
      * The terminal render thread.
      */
-    pthread_t thread;
+    guac_thread thread;
 
     /**
      * Called whenever the necessary terminal codes are sent to change
@@ -423,6 +424,15 @@ struct guac_terminal {
      * accordingly.
      */
     guac_terminal_char_handler* char_handler;
+
+    /** Partial OSC 0 or OSC 2 title, including space for the final NUL. */
+    char window_title[4096];
+
+    /** Number of bytes buffered in window_title. */
+    size_t window_title_length;
+
+    /** Whether an ESC within the title may begin a string terminator. */
+    bool window_title_escape;
 
     /**
      * The difference between the currently-rendered screen and the current

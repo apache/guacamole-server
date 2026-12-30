@@ -36,6 +36,10 @@ int guac_telnet_argv_callback(guac_user* user, const char* mimetype,
     guac_telnet_client* telnet_client = (guac_telnet_client*) client->data;
     guac_terminal* terminal = telnet_client->term;
 
+    /* Skip if terminal not yet ready */
+    if (terminal == NULL)
+        return 0;
+
     /* Update color scheme */
     if (strcmp(name, GUAC_TELNET_ARGV_COLOR_SCHEME) == 0)
         guac_terminal_apply_color_scheme(terminal, value);
@@ -76,6 +80,10 @@ void guac_telnet_send_current_argv_batch(
 
     guac_telnet_client* telnet_client = (guac_telnet_client*) client->data;
     guac_terminal* terminal = telnet_client->term;
+
+    /* Skip if terminal not yet ready */
+    if (terminal == NULL)
+        return;
 
     /* Send current color scheme */
     guac_client_stream_argv(client, socket, "text/plain",

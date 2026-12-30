@@ -28,9 +28,14 @@
 int guac_telnet_clipboard_handler(guac_user* user, guac_stream* stream,
         char* mimetype) {
 
-    /* Clear clipboard and prepare for new data */
     guac_client* client = user->client;
     guac_telnet_client* telnet_client = (guac_telnet_client*) client->data;
+
+    /* Skip if terminal not yet ready */
+    if (telnet_client->term == NULL)
+        return 0;
+
+    /* Clear clipboard and prepare for new data */
     guac_terminal_clipboard_reset(telnet_client->term, mimetype);
 
     /* Set handlers for clipboard stream */
@@ -54,6 +59,10 @@ int guac_telnet_clipboard_blob_handler(guac_user* user, guac_stream* stream,
     /* Report clipboard blob within recording */
     if (telnet_client->recording != NULL)
         guac_recording_report_clipboard_blob(telnet_client->recording, stream, data, length);
+
+    /* Skip if terminal not yet ready */
+    if (telnet_client->term == NULL)
+        return 0;
 
     /* Append new data */
     guac_terminal_clipboard_append(telnet_client->term, data, length);

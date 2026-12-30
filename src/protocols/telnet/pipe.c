@@ -33,6 +33,10 @@ int guac_telnet_pipe_handler(guac_user* user, guac_stream* stream,
     guac_client* client = user->client;
     guac_telnet_client* telnet_client = (guac_telnet_client*) client->data;
 
+    /* Skip if terminal not yet ready */
+    if (telnet_client->term == NULL)
+        return 0;
+
     /* Redirect STDIN if pipe has required name */
     if (strcmp(name, GUAC_TELNET_STDIN_PIPE_NAME) == 0) {
         guac_terminal_send_stream(telnet_client->term, user, stream);
