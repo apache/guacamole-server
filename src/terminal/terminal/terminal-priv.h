@@ -439,6 +439,42 @@ struct guac_terminal {
     bool insert_mode;
 
     /**
+     * Whether normal mouse tracking is enabled (DECSET 1000).
+     */
+    bool mouse_tracking_normal;
+
+    /**
+     * Whether button-event mouse tracking is enabled (DECSET 1002).
+     */
+    bool mouse_tracking_button;
+
+    /**
+     * Whether any-event mouse tracking is enabled (DECSET 1003).
+     */
+    bool mouse_tracking_any;
+
+    /**
+     * Whether mouse events should use the SGR encoding (DECSET 1006).
+     */
+    bool mouse_format_sgr;
+
+    /**
+     * Whether the application received the initial button press of this drag.
+     * Keep the matching release with the same recipient if Shift changes.
+     */
+    bool forward_drag;
+
+    /**
+     * Horizontal pixel position of the previous mouse event.
+     */
+    int mouse_x;
+
+    /**
+     * Vertical pixel position of the previous mouse event.
+     */
+    int mouse_y;
+
+    /**
      * Whether the alt key is currently being held down.
      */
     int mod_alt;
