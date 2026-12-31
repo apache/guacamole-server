@@ -2758,19 +2758,26 @@ static int __guac_terminal_send_mouse_event(guac_terminal* term,
     int column = x / term->display->char_width + 1;
     int row = y / term->display->char_height + 1;
 
-    if (column < 1) column = 1;
-    if (row < 1) row = 1;
-    if (column > term->term_width) column = term->term_width;
-    if (row > term->term_height) row = term->term_height;
+    if (column < 1)
+        column = 1;
+    if (row < 1)
+        row = 1;
+    if (column > term->term_width)
+        column = term->term_width;
+    if (row > term->term_height)
+        row = term->term_height;
 
     /* Legacy mouse reporting uses button 3 for every release. */
     if (!term->mouse_format_sgr && released)
         button = 3;
 
     /* Include keyboard modifiers using the standard xterm button bits. */
-    if (term->mod_shift) button |= 4;
-    if (term->mod_alt || term->mod_meta) button |= 8;
-    if (term->mod_ctrl) button |= 16;
+    if (term->mod_shift)
+        button |= 4;
+    if (term->mod_alt || term->mod_meta)
+        button |= 8;
+    if (term->mod_ctrl)
+        button |= 16;
 
     if (term->mouse_format_sgr) {
         char sequence[64];
@@ -2781,8 +2788,10 @@ static int __guac_terminal_send_mouse_event(guac_terminal* term,
     }
 
     /* Legacy X10 encoding is limited to coordinates representable as bytes. */
-    if (column > 223) column = 223;
-    if (row > 223) row = 223;
+    if (column > 223)
+        column = 223;
+    if (row > 223)
+        row = 223;
 
     char sequence[] = {
         '\x1B', '[', 'M',

@@ -31,6 +31,7 @@
  */
 void test_terminal__mouse(void) {
 
+    /* Create a terminal and capture reports sent to its input pipe. */
     guac_client* client = guac_client_alloc();
     guac_user* user = guac_user_alloc();
     user->client = client;
@@ -47,6 +48,7 @@ void test_terminal__mouse(void) {
     int next = x + term->display->char_width;
     int left = GUAC_CLIENT_MOUSE_LEFT;
 
+    /* Drag across cells with SGR tracking, then release while Shift is held. */
     char tracking[] = "\x1B[?1002;1006h";
     guac_terminal_write(term, tracking, strlen(tracking));
     guac_terminal_send_mouse(term, user, next, y, 0);
@@ -54,25 +56,30 @@ void test_terminal__mouse(void) {
     guac_terminal_send_mouse(term, user, next, y, left);
     term->mod_shift = true;
     guac_terminal_send_mouse(term, user, next, y, 0);
+    /* Shift keeps scrolling local, while an unmodified wheel is reported. */
     guac_terminal_send_mouse(term, user, x, y, GUAC_CLIENT_MOUSE_SCROLL_UP);
     guac_terminal_send_mouse(term, user, x, y, 0);
     term->mod_shift = false;
     guac_terminal_send_mouse(term, user, x, y, GUAC_CLIENT_MOUSE_SCROLL_DOWN);
     guac_terminal_send_mouse(term, user, x, y, 0);
 
+    /* Legacy normal tracking reports presses and releases, but not motion. */
     char legacy[] = "\x1B[?1002;1006l\x1B[?1000h";
     guac_terminal_write(term, legacy, strlen(legacy));
     guac_terminal_send_mouse(term, user, x, y, left);
     guac_terminal_send_mouse(term, user, next, y, left);
     guac_terminal_send_mouse(term, user, x, y, 0);
 
+    /* Any-event tracking reports movement without a pressed button. */
     char motion[] = "\x1B[?1000l\x1B[?1003;1006h";
     guac_terminal_write(term, motion, strlen(motion));
     guac_terminal_send_mouse(term, user, next, y, 0);
+    /* Disabling tracking returns mouse events to local handling. */
     char stop[] = "\x1B[?1003l";
     guac_terminal_write(term, stop, strlen(stop));
     guac_terminal_send_mouse(term, user, x, y, 0);
 
+    /* Check the complete sequence of coordinates, modifiers, and events. */
     char expected[] = "\x1B[<0;1;1M\x1B[<32;2;1M\x1B[<4;2;1m"
                       "\x1B[<65;1;1M\x1B[M !!\x1B[M#!!\x1B[<35;2;1M";
     char actual[128] = {0};
