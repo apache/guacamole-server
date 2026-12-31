@@ -293,6 +293,15 @@ void guac_terminal_reset(guac_terminal* term) {
     term->automatic_carriage_return = false;
     term->insert_mode = false;
 
+    term->mouse_tracking_normal = false;
+    term->mouse_tracking_button = false;
+    term->mouse_tracking_any = false;
+    term->forward_drag = false;
+    term->mouse_mask = 0;
+    term->mouse_format_sgr = false;
+    term->mouse_x = -1;
+    term->mouse_y = -1;
+
     /* Reset tabs */
     term->tab_interval = 8;
     memset(term->custom_tabs, 0, sizeof(term->custom_tabs));
@@ -2721,6 +2730,79 @@ static void guac_terminal_triple_click(guac_terminal* terminal, int row, bool ho
     guac_terminal_select_update(terminal, bottom_row, length - 1, GUAC_TERMINAL_COLUMN_SIDE_RIGHT);
 }
 
+/**
+ * Encode a mouse report using the current terminal mode and keyboard
+ * modifiers. Legacy reports are limited to byte-sized coordinates.
+ *
+ * @param term
+ *     The terminal processing the request.
+ *
+ * @param x
+ *     The horizontal pixel coordinate.
+ *
+ * @param y
+ *     The vertical pixel coordinate.
+ *
+ * @param button
+ *     The xterm button code, including any motion flag.
+ *
+ * @param released
+ *     Whether the button was released.
+ *
+ * @return
+ *     The result of sending the encoded report to terminal input.
+ */
+static int __guac_terminal_send_mouse_event(guac_terminal* term,
+        int x, int y, int button, bool released) {
+
+    int column = x / term->display->char_width + 1;
+    int row = y / term->display->char_height + 1;
+
+    if (column < 1)
+        column = 1;
+    if (row < 1)
+        row = 1;
+    if (column > term->term_width)
+        column = term->term_width;
+    if (row > term->term_height)
+        row = term->term_height;
+
+    /* Legacy mouse reporting uses button 3 for every release. */
+    if (!term->mouse_format_sgr && released)
+        button = 3;
+
+    /* Include keyboard modifiers using the standard xterm button bits. */
+    if (term->mod_shift)
+        button |= 4;
+    if (term->mod_alt || term->mod_meta)
+        button |= 8;
+    if (term->mod_ctrl)
+        button |= 16;
+
+    if (term->mouse_format_sgr) {
+        char sequence[64];
+        int length = snprintf(sequence, sizeof(sequence),
+                "\x1B[<%d;%d;%d%c", button, column, row,
+                released ? 'm' : 'M');
+        return guac_terminal_send_data(term, sequence, length);
+    }
+
+    /* Legacy X10 encoding is limited to coordinates representable as bytes. */
+    if (column > 223)
+        column = 223;
+    if (row > 223)
+        row = 223;
+
+    char sequence[] = {
+        '\x1B', '[', 'M',
+        (char) (button + 32),
+        (char) (column + 32),
+        (char) (row + 32)
+    };
+    return guac_terminal_send_data(term, sequence, sizeof(sequence));
+
+}
+
 static int __guac_terminal_send_mouse(guac_terminal* term, guac_user* user,
         int x, int y, int mask) {
 
@@ -2738,8 +2820,15 @@ static int __guac_terminal_send_mouse(guac_terminal* term, guac_user* user,
     /* Store current mouse location/state */
     guac_common_cursor_update(term->cursor, user, x, y, mask);
 
-    /* Notify scrollbar, do not handle anything handled by scrollbar */
-    if (guac_terminal_scrollbar_handle_mouse(term->scrollbar, x, y, mask)) {
+    const int buttons = GUAC_CLIENT_MOUSE_LEFT | GUAC_CLIENT_MOUSE_MIDDLE
+            | GUAC_CLIENT_MOUSE_RIGHT;
+    bool dragging = (term->mouse_mask & buttons) != 0;
+
+    /* A drag begun in an application must deliver its release even over
+     * the local scrollbar. */
+    if (!(dragging && term->forward_drag)
+            && guac_terminal_scrollbar_handle_mouse(term->scrollbar,
+                    x, y, mask)) {
 
         /* Set pointer cursor if mouse is over scrollbar */
         if (term->current_cursor != GUAC_TERMINAL_CURSOR_POINTER) {
@@ -2758,6 +2847,63 @@ static int __guac_terminal_send_mouse(guac_terminal* term, guac_user* user,
     x = x >= term->display->margin ? x - term->display->margin : 0;
 
     term->mouse_mask = mask;
+
+    bool mouse_tracking = term->mouse_tracking_normal
+            || term->mouse_tracking_button || term->mouse_tracking_any;
+
+    bool mouse_moved = x != term->mouse_x || y != term->mouse_y;
+    term->mouse_x = x;
+    term->mouse_y = y;
+
+    /* Applications requesting mouse input receive button, motion, and wheel
+     * events directly. Shift bypasses application mouse handling and retains
+     * local selection, paste, and scrollback behavior. */
+    if (!dragging)
+        term->forward_drag = mouse_tracking && !term->mod_shift;
+
+    if (mouse_tracking && term->forward_drag) {
+        if (term->current_cursor != GUAC_TERMINAL_CURSOR_IBAR) {
+            term->current_cursor = GUAC_TERMINAL_CURSOR_IBAR;
+            guac_common_cursor_set_ibar(term->cursor);
+            guac_terminal_notify(term);
+        }
+
+        if (pressed_mask & GUAC_CLIENT_MOUSE_SCROLL_UP)
+            return __guac_terminal_send_mouse_event(term, x, y, 64, false);
+        if (pressed_mask & GUAC_CLIENT_MOUSE_SCROLL_DOWN)
+            return __guac_terminal_send_mouse_event(term, x, y, 65, false);
+        if (released_mask & (GUAC_CLIENT_MOUSE_SCROLL_UP
+                | GUAC_CLIENT_MOUSE_SCROLL_DOWN))
+            return 0;
+
+        int pressed_buttons = pressed_mask & buttons;
+        int released_buttons = released_mask & buttons;
+        int held_buttons = mask & buttons;
+
+        if (pressed_buttons)
+            return __guac_terminal_send_mouse_event(term, x, y,
+                    (pressed_buttons & GUAC_CLIENT_MOUSE_LEFT) ? 0
+                    : (pressed_buttons & GUAC_CLIENT_MOUSE_MIDDLE) ? 1 : 2,
+                    false);
+
+        if (released_buttons)
+            return __guac_terminal_send_mouse_event(term, x, y,
+                    (released_buttons & GUAC_CLIENT_MOUSE_LEFT) ? 0
+                    : (released_buttons & GUAC_CLIENT_MOUSE_MIDDLE) ? 1 : 2,
+                    true);
+
+        bool report_motion = term->mouse_tracking_any
+                || (term->mouse_tracking_button && held_buttons);
+        if (mouse_moved && report_motion) {
+            int button = (held_buttons & GUAC_CLIENT_MOUSE_LEFT) ? 0
+                    : (held_buttons & GUAC_CLIENT_MOUSE_MIDDLE) ? 1
+                    : (held_buttons & GUAC_CLIENT_MOUSE_RIGHT) ? 2 : 3;
+            return __guac_terminal_send_mouse_event(term, x, y,
+                    button | 32, false);
+        }
+
+        return 0;
+    }
 
     /* Show mouse cursor if not already shown */
     if (term->current_cursor != GUAC_TERMINAL_CURSOR_IBAR) {
@@ -2789,7 +2935,7 @@ static int __guac_terminal_send_mouse(guac_terminal* term, guac_user* user,
         /* If mouse button was already just pressed, start a new selection or
          * resume the existing selection depending on whether shift is held */
         if (pressed_mask & GUAC_CLIENT_MOUSE_LEFT) {
-            if (term->mod_shift)
+            if (term->mod_shift && !mouse_tracking)
                 guac_terminal_select_resume(term, row, col, side);
             else {
 

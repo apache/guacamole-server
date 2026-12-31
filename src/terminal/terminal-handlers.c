@@ -128,6 +128,26 @@
 #define GUAC_TERMINAL_DECRST_USE_NORMAL_BUFFER_AND_RESTORE_CURSOR 1049
 
 /**
+ * Report button presses and releases (DECSET 1000).
+ */
+#define GUAC_TERMINAL_MOUSE_TRACKING_NORMAL 1000
+
+/**
+ * Report mouse motion while a button is pressed (DECSET 1002).
+ */
+#define GUAC_TERMINAL_MOUSE_TRACKING_BUTTON 1002
+
+/**
+ * Report motion even if no button is pressed (DECSET 1003).
+ */
+#define GUAC_TERMINAL_MOUSE_TRACKING_ANY    1003
+
+/**
+ * Encode button and cell coordinates as decimal SGR parameters (DECSET 1006).
+ */
+#define GUAC_TERMINAL_MOUSE_FORMAT_SGR      1006
+
+/**
  * Parses a numeric terminal parameter, as may be accepted by console code
  * sequences in general. Only integers between 0 and INT_MAX are parsed,
  * inclusive. If a value cannot be parsed, 0 is returned.
@@ -554,6 +574,14 @@ static bool* __guac_terminal_get_flag(guac_terminal* term, int num, char private
         switch (num) {
             case 1:  return &(term->application_cursor_keys); /* DECCKM */
             case 25: return &(term->cursor_visible); /* DECTECM */
+            case GUAC_TERMINAL_MOUSE_TRACKING_NORMAL:
+                return &(term->mouse_tracking_normal);
+            case GUAC_TERMINAL_MOUSE_TRACKING_BUTTON:
+                return &(term->mouse_tracking_button);
+            case GUAC_TERMINAL_MOUSE_TRACKING_ANY:
+                return &(term->mouse_tracking_any);
+            case GUAC_TERMINAL_MOUSE_FORMAT_SGR:
+                return &(term->mouse_format_sgr);
         }
     }
 
@@ -1058,10 +1086,13 @@ int guac_terminal_csi(guac_terminal* term, unsigned char c) {
 
                 }
 
-                /* Look up flag and set */
-                flag = __guac_terminal_get_flag(term, argv[0], private_mode_character);
-                if (flag != NULL)
-                    *flag = true;
+                /* Look up all flags and set */
+                for (i = 0; i < argc; i++) {
+                    flag = __guac_terminal_get_flag(term, argv[i],
+                            private_mode_character);
+                    if (flag != NULL)
+                        *flag = true;
+                }
 
                 break;
 
@@ -1107,10 +1138,13 @@ int guac_terminal_csi(guac_terminal* term, unsigned char c) {
                             term->saved_cursor_col);
                 }
 
-                /* Look up flag and clear */
-                flag = __guac_terminal_get_flag(term, argv[0], private_mode_character);
-                if (flag != NULL)
-                    *flag = false;
+                /* Look up all flags and clear */
+                for (i = 0; i < argc; i++) {
+                    flag = __guac_terminal_get_flag(term, argv[i],
+                            private_mode_character);
+                    if (flag != NULL)
+                        *flag = false;
+                }
 
                 break;
 
