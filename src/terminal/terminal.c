@@ -997,6 +997,46 @@ int guac_terminal_write(guac_terminal* term, const char* buffer, int length) {
 }
 
 /**
+ * Returns whether the given character would be visible relative to the
+ * background of the given terminal.
+ *
+ * @param term
+ *     The guac_terminal to test the character against.
+ *
+ * @param c
+ *     The character being tested.
+ *
+ * @return
+ *     true if the given character is different from the terminal background,
+ *     false otherwise.
+ */
+static bool guac_terminal_is_visible(guac_terminal* term,
+        guac_terminal_char* c) {
+
+    /* Continuation characters are NEVER visible */
+    if (c->value == GUAC_CHAR_CONTINUATION)
+        return false;
+
+    /* Characters with glyphs are ALWAYS visible */
+    if (guac_terminal_has_glyph(c->value))
+        return true;
+
+    const guac_terminal_color* background;
+
+    /* Determine actual background color of character */
+    if (c->attributes.reverse != c->attributes.cursor)
+        background = &c->attributes.foreground;
+    else
+        background = &c->attributes.background;
+
+    /* Blank characters are visible if their background color differs from that
+     * of the terminal */
+    return guac_terminal_colorcmp(background,
+            &term->default_char.attributes.background) != 0;
+
+}
+
+/**
  * Clears and repaints a rectangle from the buffer at the current scroll
  * offset. All coordinates are inclusive and relative to the visible area.
  *
@@ -1016,7 +1056,33 @@ int guac_terminal_write(guac_terminal* term, const char* buffer, int length) {
  *     The last column to redraw.
  */
 static void __guac_terminal_redraw_rect(guac_terminal* term, int start_row,
-        int start_col, int end_row, int end_col);
+        int start_col, int end_row, int end_col) {
+
+    int row, col;
+
+    /* Redraw region */
+    for (row=start_row; row<=end_row; row++) {
+
+        guac_terminal_char* characters;
+        int length = guac_terminal_buffer_get_columns(term->current_buffer, &characters, NULL, row - term->scroll_offset);
+
+        /* Clear row */
+        guac_terminal_display_set_columns(term->display,
+                row, start_col, end_col, &(term->default_char));
+
+        /* Copy characters */
+        for (col=start_col; col <= end_col && col < length; col++) {
+
+            /* Only redraw if not blank */
+            guac_terminal_char* c = &characters[col];
+            if (guac_terminal_is_visible(term, c))
+                guac_terminal_display_set_columns(term->display, row, col, col, c);
+
+        }
+
+    }
+
+}
 
 void guac_terminal_scroll_up(guac_terminal* term,
         int start_row, int end_row, int amount) {
@@ -1148,46 +1214,6 @@ int guac_terminal_clear_range(guac_terminal* term,
     }
 
     return 0;
-
-}
-
-/**
- * Returns whether the given character would be visible relative to the
- * background of the given terminal.
- *
- * @param term
- *     The guac_terminal to test the character against.
- *
- * @param c
- *     The character being tested.
- *
- * @return
- *     true if the given character is different from the terminal background,
- *     false otherwise.
- */
-static bool guac_terminal_is_visible(guac_terminal* term,
-        guac_terminal_char* c) {
-
-    /* Continuation characters are NEVER visible */
-    if (c->value == GUAC_CHAR_CONTINUATION)
-        return false;
-
-    /* Characters with glyphs are ALWAYS visible */
-    if (guac_terminal_has_glyph(c->value))
-        return true;
-
-    const guac_terminal_color* background;
-
-    /* Determine actual background color of character */
-    if (c->attributes.reverse != c->attributes.cursor)
-        background = &c->attributes.foreground;
-    else
-        background = &c->attributes.background;
-
-    /* Blank characters are visible if their background color differs from that
-     * of the terminal */
-    return guac_terminal_colorcmp(background,
-            &term->default_char.attributes.background) != 0;
 
 }
 
@@ -1329,34 +1355,6 @@ void guac_terminal_set_columns(guac_terminal* terminal, int row,
 
         __guac_terminal_set_columns(terminal, row,
                 terminal->visible_cursor_col, terminal->visible_cursor_col, &cursor_character);
-
-    }
-
-}
-
-static void __guac_terminal_redraw_rect(guac_terminal* term, int start_row, int start_col, int end_row, int end_col) {
-
-    int row, col;
-
-    /* Redraw region */
-    for (row=start_row; row<=end_row; row++) {
-
-        guac_terminal_char* characters;
-        int length = guac_terminal_buffer_get_columns(term->current_buffer, &characters, NULL, row - term->scroll_offset);
-
-        /* Clear row */
-        guac_terminal_display_set_columns(term->display,
-                row, start_col, end_col, &(term->default_char));
-
-        /* Copy characters */
-        for (col=start_col; col <= end_col && col < length; col++) {
-
-            /* Only redraw if not blank */
-            guac_terminal_char* c = &characters[col];
-            if (guac_terminal_is_visible(term, c))
-                guac_terminal_display_set_columns(term->display, row, col, col, c);
-
-        }
 
     }
 
