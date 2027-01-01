@@ -515,6 +515,11 @@ void guac_terminal_display_set_columns(guac_terminal_display* display, int row,
         current->type      = GUAC_CHAR_SET;
         current->character = *character;
 
+        /* A wide glyph paints all its cells. Pending operations in its
+         * continuation cells would otherwise overwrite the right side. */
+        for (int i = 1; i < character->width && col + i < display->width; i++)
+            current[i].type = GUAC_CHAR_NOP;
+
         /* Next character */
         current += character->width;
 
