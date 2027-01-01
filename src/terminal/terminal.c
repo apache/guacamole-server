@@ -996,6 +996,94 @@ int guac_terminal_write(guac_terminal* term, const char* buffer, int length) {
 
 }
 
+/**
+ * Returns whether the given character would be visible relative to the
+ * background of the given terminal.
+ *
+ * @param term
+ *     The guac_terminal to test the character against.
+ *
+ * @param c
+ *     The character being tested.
+ *
+ * @return
+ *     true if the given character is different from the terminal background,
+ *     false otherwise.
+ */
+static bool guac_terminal_is_visible(guac_terminal* term,
+        guac_terminal_char* c) {
+
+    /* Continuation characters are NEVER visible */
+    if (c->value == GUAC_CHAR_CONTINUATION)
+        return false;
+
+    /* Characters with glyphs are ALWAYS visible */
+    if (guac_terminal_has_glyph(c->value))
+        return true;
+
+    const guac_terminal_color* background;
+
+    /* Determine actual background color of character */
+    if (c->attributes.reverse != c->attributes.cursor)
+        background = &c->attributes.foreground;
+    else
+        background = &c->attributes.background;
+
+    /* Blank characters are visible if their background color differs from that
+     * of the terminal */
+    return guac_terminal_colorcmp(background,
+            &term->default_char.attributes.background) != 0;
+
+}
+
+/**
+ * Clears and repaints a rectangle from the buffer at the current scroll
+ * offset. All coordinates are inclusive and relative to the visible area.
+ *
+ * @param term
+ *     The terminal to repaint.
+ *
+ * @param start_row
+ *     The first row to redraw.
+ *
+ * @param start_col
+ *     The first column to redraw.
+ *
+ * @param end_row
+ *     The last row to redraw.
+ *
+ * @param end_col
+ *     The last column to redraw.
+ */
+static void __guac_terminal_redraw_rect(guac_terminal* term, int start_row,
+        int start_col, int end_row, int end_col) {
+
+    int row, col;
+
+    /* Redraw region */
+    for (row=start_row; row<=end_row; row++) {
+
+        guac_terminal_char* characters;
+        int length = guac_terminal_buffer_get_columns(term->current_buffer, &characters, NULL, row - term->scroll_offset);
+
+        /* Clear row */
+        guac_terminal_display_set_columns(term->display,
+                row, start_col, end_col, &(term->default_char));
+
+        /* Copy characters */
+        for (col=start_col; col <= end_col && col < length; col++) {
+
+            /* Only redraw if not blank */
+            guac_terminal_char* c = &characters[col];
+            if (guac_terminal_is_visible(term, c))
+                guac_terminal_display_set_columns(term->display, row, col, col, c);
+
+        }
+
+    }
+
+}
+
 void guac_terminal_scroll_up(guac_terminal* term,
         int start_row, int end_row, int amount) {
 
@@ -1008,8 +1096,10 @@ void guac_terminal_scroll_up(guac_terminal* term,
     /* If scrolling entire display, update scroll offset */
     if (start_row == 0 && end_row == term->term_height - 1) {
 
-        /* Scroll up visibly */
-        guac_terminal_display_copy_rows(term->display, start_row + amount, end_row, -amount);
+        /* Keep the same history rows visible while live output advances. */
+        if (!term->scroll_offset)
+            guac_terminal_display_copy_rows(term->display,
+                    start_row + amount, end_row, -amount);
 
         /* Advance and increase buffer length by scroll amount */
         guac_terminal_buffer_scroll_up(term->current_buffer, amount, true);
@@ -1017,6 +1107,19 @@ void guac_terminal_scroll_up(guac_terminal* term,
         /* Reset scrollbar bounds */
         guac_terminal_scrollbar_set_bounds(term->scrollbar,
                 -guac_terminal_get_available_scroll(term), 0);
+
+        if (term->scroll_offset) {
+            int offset = term->scroll_offset + amount;
+            int available = guac_terminal_get_available_scroll(term);
+            term->scroll_offset = offset > available ? available : offset;
+            guac_terminal_scrollbar_set_value(term->scrollbar,
+                    -term->scroll_offset);
+
+            /* The oldest visible rows may have left the circular buffer. */
+            if (offset > available)
+                __guac_terminal_redraw_rect(term, 0, 0,
+                        term->term_height - 1, term->term_width - 1);
+        }
 
         /* Update cursor location if within region */
         if (term->visible_cursor_row >= start_row &&
@@ -1114,52 +1217,8 @@ int guac_terminal_clear_range(guac_terminal* term,
 
 }
 
-/**
- * Returns whether the given character would be visible relative to the
- * background of the given terminal.
- *
- * @param term
- *     The guac_terminal to test the character against.
- *
- * @param c
- *     The character being tested.
- *
- * @return
- *     true if the given character is different from the terminal background,
- *     false otherwise.
- */
-static bool guac_terminal_is_visible(guac_terminal* term,
-        guac_terminal_char* c) {
-
-    /* Continuation characters are NEVER visible */
-    if (c->value == GUAC_CHAR_CONTINUATION)
-        return false;
-
-    /* Characters with glyphs are ALWAYS visible */
-    if (guac_terminal_has_glyph(c->value))
-        return true;
-
-    const guac_terminal_color* background;
-
-    /* Determine actual background color of character */
-    if (c->attributes.reverse != c->attributes.cursor)
-        background = &c->attributes.foreground;
-    else
-        background = &c->attributes.background;
-
-    /* Blank characters are visible if their background color differs from that
-     * of the terminal */
-    return guac_terminal_colorcmp(background,
-            &term->default_char.attributes.background) != 0;
-
-}
-
 void guac_terminal_scroll_display_down(guac_terminal* terminal,
         int scroll_amount) {
-
-    int start_row, end_row;
-    int dest_row;
-    int row, column;
 
     /* Limit scroll amount by size of scrollback buffer */
     if (scroll_amount > terminal->scroll_offset)
@@ -1179,38 +1238,14 @@ void guac_terminal_scroll_display_down(guac_terminal* terminal,
     terminal->scroll_offset -= scroll_amount;
     guac_terminal_scrollbar_set_value(terminal->scrollbar, -terminal->scroll_offset);
 
-    /* Get row range */
-    end_row   = terminal->term_height - terminal->scroll_offset - 1;
-    start_row = end_row - scroll_amount + 1;
-    dest_row  = terminal->term_height - scroll_amount;
+    /* Only the last screen of a large scroll needs to be drawn. */
+    if (scroll_amount > terminal->term_height)
+        scroll_amount = terminal->term_height;
 
-    /* Draw new rows from scrollback */
-    for (row=start_row; row<=end_row; row++) {
-
-        /* Get row from scrollback */
-        guac_terminal_char* characters;
-        int length = guac_terminal_buffer_get_columns(terminal->current_buffer, &characters, NULL, row);
-
-        /* Clear row */
-        guac_terminal_display_set_columns(terminal->display,
-                dest_row, 0, terminal->display->width, &(terminal->default_char));
-
-        /* Draw row */
-        guac_terminal_char* current = characters;
-        for (column = 0; column < length; column++) {
-
-            /* Only draw if not blank */
-            if (guac_terminal_is_visible(terminal, current))
-                guac_terminal_display_set_columns(terminal->display, dest_row, column, column, current);
-
-            current++;
-
-        }
-
-        /* Next row */
-        dest_row++;
-
-    }
+    /* Clip historical rows to the current viewport. */
+    __guac_terminal_redraw_rect(terminal,
+            terminal->term_height - scroll_amount, 0,
+            terminal->term_height - 1, terminal->term_width - 1);
 
     guac_terminal_notify(terminal);
 
@@ -1218,10 +1253,6 @@ void guac_terminal_scroll_display_down(guac_terminal* terminal,
 
 void guac_terminal_scroll_display_up(guac_terminal* terminal,
         int scroll_amount) {
-
-    int start_row, end_row;
-    int dest_row;
-    int row, column;
 
     /* Limit scroll amount by size of scrollback buffer */
     int available_scroll = guac_terminal_get_available_scroll(terminal);
@@ -1242,38 +1273,13 @@ void guac_terminal_scroll_display_up(guac_terminal* terminal,
     terminal->scroll_offset += scroll_amount;
     guac_terminal_scrollbar_set_value(terminal->scrollbar, -terminal->scroll_offset);
 
-    /* Get row range */
-    start_row = -terminal->scroll_offset;
-    end_row   = start_row + scroll_amount - 1;
-    dest_row  = 0;
+    /* Avoid drawing rows below the viewport on large jumps. */
+    if (scroll_amount > terminal->term_height)
+        scroll_amount = terminal->term_height;
 
-    /* Draw new rows from scrollback */
-    for (row=start_row; row<=end_row; row++) {
-
-        /* Get row from scrollback */
-        guac_terminal_char* characters;
-        int length = guac_terminal_buffer_get_columns(terminal->current_buffer, &characters, NULL, row);
-
-        /* Clear row */
-        guac_terminal_display_set_columns(terminal->display,
-                dest_row, 0, terminal->display->width, &(terminal->default_char));
-
-        /* Draw row */
-        guac_terminal_char* current = characters;
-        for (column = 0; column < length; column++) {
-
-            /* Only draw if not blank */
-            if (guac_terminal_is_visible(terminal, current))
-                guac_terminal_display_set_columns(terminal->display, dest_row, column, column, current);
-
-            current++;
-
-        }
-
-        /* Next row */
-        dest_row++;
-
-    }
+    /* Clip historical rows to the current viewport. */
+    __guac_terminal_redraw_rect(terminal, 0, 0,
+            scroll_amount - 1, terminal->term_width - 1);
 
     guac_terminal_notify(terminal);
 
@@ -1302,11 +1308,25 @@ void guac_terminal_copy_columns(guac_terminal* terminal, int row,
 void guac_terminal_copy_rows(guac_terminal* terminal,
         int start_row, int end_row, int offset) {
 
-    guac_terminal_display_copy_rows(terminal->display,
-            start_row + terminal->scroll_offset, end_row + terminal->scroll_offset, offset);
-
     guac_terminal_buffer_copy_rows(terminal->current_buffer,
             start_row, end_row, offset);
+
+    /* While viewing history, a source row may be below the viewport even
+     * when its destination is visible. Draw from the updated buffer. */
+    if (terminal->scroll_offset) {
+        int first = start_row + offset + terminal->scroll_offset;
+        int last = end_row + offset + terminal->scroll_offset;
+        if (first < 0)
+            first = 0;
+        if (last >= terminal->term_height)
+            last = terminal->term_height - 1;
+        if (first <= last)
+            __guac_terminal_redraw_rect(terminal, first, 0, last,
+                    terminal->term_width - 1);
+    }
+    else
+        guac_terminal_display_copy_rows(terminal->display,
+                start_row, end_row, offset);
 
     /* Clear selection if region is modified */
     guac_terminal_select_touch(terminal, start_row, 0, end_row,
@@ -1335,34 +1355,6 @@ void guac_terminal_set_columns(guac_terminal* terminal, int row,
 
         __guac_terminal_set_columns(terminal, row,
                 terminal->visible_cursor_col, terminal->visible_cursor_col, &cursor_character);
-
-    }
-
-}
-
-static void __guac_terminal_redraw_rect(guac_terminal* term, int start_row, int start_col, int end_row, int end_col) {
-
-    int row, col;
-
-    /* Redraw region */
-    for (row=start_row; row<=end_row; row++) {
-
-        guac_terminal_char* characters;
-        int length = guac_terminal_buffer_get_columns(term->current_buffer, &characters, NULL, row - term->scroll_offset);
-
-        /* Clear row */
-        guac_terminal_display_set_columns(term->display,
-                row, start_col, end_col, &(term->default_char));
-
-        /* Copy characters */
-        for (col=start_col; col <= end_col && col < length; col++) {
-
-            /* Only redraw if not blank */
-            guac_terminal_char* c = &characters[col];
-            if (guac_terminal_is_visible(term, c))
-                guac_terminal_display_set_columns(term->display, row, col, col, c);
-
-        }
 
     }
 
