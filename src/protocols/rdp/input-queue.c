@@ -291,7 +291,27 @@ void guac_rdp_handle_input_events(guac_rdp_client* rdp_client) {
     guac_fifo_lock(&rdp_client->input_events);
 
     guac_rdp_input_event input_event;
-    while (guac_fifo_timed_dequeue(&rdp_client->input_events, &input_event, 0)) {
+    int pending = guac_fifo_timed_dequeue(&rdp_client->input_events, &input_event, 0);
+    while (pending) {
+
+        /* Keep the last adjacent hover from the same user. A zero mask
+         * immediately after a drag or wheel event is a release and must
+         * retain its original coordinates. Preserve every recorded sample. */
+        guac_rdp_input_event next;
+        pending = guac_fifo_timed_dequeue(&rdp_client->input_events, &next, 0);
+        if (pending && input_event.type == GUAC_RDP_INPUT_EVENT_MOUSE
+                && next.type == GUAC_RDP_INPUT_EVENT_MOUSE
+                && input_event.user == next.user
+                && !input_event.details.mouse.mask && !next.details.mouse.mask) {
+            guac_rwlock_acquire_read_lock(&rdp_client->lock);
+            int hover = !rdp_client->mouse_button_mask && !rdp_client->recording;
+            guac_rwlock_release_lock(&rdp_client->lock);
+            if (hover) {
+                input_event = next;
+                continue;
+            }
+        }
+
         switch (input_event.type) {
 
             /* Mouse event */
@@ -310,6 +330,8 @@ void guac_rdp_handle_input_events(guac_rdp_client* rdp_client) {
                 break;
 
         }
+        if (pending)
+            input_event = next;
     }
 
     ResetEvent(rdp_client->input_event_queued);
