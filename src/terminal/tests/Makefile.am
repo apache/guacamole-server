@@ -37,6 +37,7 @@ TESTS = $(check_PROGRAMS)
 
 test_terminal_SOURCES =            \
     buffer/copy-columns.c         \
+    modified-arrows.c              \
     selection-point/enclose-text.c \
     selection-point/point-after.c  \
     selection-point/rounding.c     \

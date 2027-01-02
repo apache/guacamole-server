@@ -1949,6 +1949,10 @@ static int __guac_terminal_send_key(guac_terminal* term, int keysym, int pressed
             guac_terminal_scroll_display_down(term, term->scroll_offset);
         }
 
+        /* Modified arrows already encode Alt in the CSI parameter. */
+        if (__guac_terminal_any_modifier(term) && __guac_terminal_is_arrow_keysym(keysym))
+            return __guac_terminal_send_modified_arrow(term, keysym);
+
         /* If alt being held, also send escape character */
         if (term->mod_alt)
             guac_terminal_send_string(term, GUAC_TERMINAL_ASCII_ESCAPE);
@@ -1996,8 +2000,6 @@ static int __guac_terminal_send_key(guac_terminal* term, int keysym, int pressed
 
             else {
                 /* No C0 mapping — encode as CSI modifier sequence if applicable */
-                if (__guac_terminal_is_arrow_keysym(keysym))
-                    return __guac_terminal_send_modified_arrow(term, keysym);
                 if (__guac_terminal_is_function_keysym(keysym))
                     return __guac_terminal_send_modified_function(term, keysym);
                 if (__guac_terminal_is_editing_keysym(keysym))
@@ -2102,10 +2104,6 @@ static int __guac_terminal_send_key(guac_terminal* term, int keysym, int pressed
 
             if (keysym == GUAC_KEYSYM_END || keysym == GUAC_KEYSYM_KP_END)
                 return guac_terminal_send_string(term, term->linux_console_keys ? "\x1B[4~" : "\x1B[F");
-
-            /* Arrow keys w/ modifiers */
-            if (__guac_terminal_any_modifier(term) && __guac_terminal_is_arrow_keysym(keysym))
-                return __guac_terminal_send_modified_arrow(term, keysym);
 
             /* Application cursor mode (DECCKM) affects only arrow keys.
              * Home and End use their own sequences above and are unaffected. */
