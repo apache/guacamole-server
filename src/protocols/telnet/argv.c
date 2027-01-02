@@ -40,6 +40,13 @@ int guac_telnet_argv_callback(guac_user* user, const char* mimetype,
     if (terminal == NULL)
         return 0;
 
+    /* After a browser refresh, clipboard stream reuse can end a pending
+     * argument stream without any data. Do not apply or echo empty display
+     * settings, as an empty font name selects the default proportional font. */
+    if (value[0] == '\0' && (strcmp(name, GUAC_TELNET_ARGV_COLOR_SCHEME) == 0
+            || strcmp(name, GUAC_TELNET_ARGV_FONT_NAME) == 0))
+        return 1;
+
     /* Update color scheme */
     if (strcmp(name, GUAC_TELNET_ARGV_COLOR_SCHEME) == 0)
         guac_terminal_apply_color_scheme(terminal, value);
