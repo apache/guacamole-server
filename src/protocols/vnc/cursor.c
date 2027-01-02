@@ -18,6 +18,7 @@
  */
 
 #include "client.h"
+#include "display.h"
 #include "vnc.h"
 
 #include <guacamole/client.h>
@@ -72,34 +73,9 @@ void guac_vnc_cursor(rfbClient* client, int x, int y, int w, int h, int vnc_bpp)
 
         for (int dx = 0; dx < w; dx++) {
 
-            /* Read current pixel value */
-            uint32_t v;
-            switch (vnc_bpp) {
-                case 4:
-                    v = *((uint32_t*) vnc_current_pixel);
-                    break;
-
-                case 2:
-                    v = *((uint16_t*) vnc_current_pixel);
-                    break;
-
-                default:
-                    v = *((uint8_t*)  vnc_current_pixel);
-            }
-
-            /* Translate mask to alpha */
-            uint8_t alpha = *(vnc_mask++) ? 0xFF : 0x00;
-
-            /* Translate value to RGB */
-            uint8_t red   = (v >> client->format.redShift)   * 0x100 / (client->format.redMax   + 1);
-            uint8_t green = (v >> client->format.greenShift) * 0x100 / (client->format.greenMax + 1);
-            uint8_t blue  = (v >> client->format.blueShift)  * 0x100 / (client->format.blueMax  + 1);
-
-            /* Output ARGB */
-            if (vnc_client->settings->swap_red_blue)
-                *(layer_current_pixel++) = (alpha << 24) | (blue << 16) | (green << 8) | red;
-            else
-                *(layer_current_pixel++) = (alpha << 24) | (red  << 16) | (green << 8) | blue;
+            *(layer_current_pixel++) = (*(vnc_mask++) ? 0xFF000000U : 0)
+                    | guac_vnc_pixel_rgb(vnc_current_pixel, vnc_bpp,
+                            vnc_client->settings->swap_red_blue);
 
             /* Advance to next pixel in VNC framebuffer */
             vnc_current_pixel += vnc_bpp;
