@@ -33,6 +33,20 @@ int guac_telnet_pipe_handler(guac_user* user, guac_stream* stream,
     guac_client* client = user->client;
     guac_telnet_client* telnet_client = (guac_telnet_client*) client->data;
 
+    /* Check the requesting user's permissions separately from the owner. */
+    if (!strcmp(name, "terminal-history") || !strcmp(name, "terminal-screen")
+            || !strncmp(name, "terminal-find:", 14)) {
+        const guac_telnet_settings* settings = user->data;
+        if (!settings || settings->read_only || settings->disable_copy) {
+            guac_protocol_send_ack(user->socket, stream,
+                    "Terminal text unavailable",
+                    GUAC_PROTOCOL_STATUS_CLIENT_FORBIDDEN);
+            return guac_socket_flush(user->socket);
+        }
+
+        return guac_terminal_history(telnet_client->term, user, stream, name);
+    }
+
     /* Skip if terminal not yet ready */
     if (telnet_client->term == NULL)
         return 0;

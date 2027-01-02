@@ -1325,4 +1325,39 @@ int guac_terminal_get_font_size(guac_terminal* terminal);
  */
 int guac_terminal_get_mod_ctrl(guac_terminal* terminal);
 
+/**
+ * Send a bounded text snapshot to the requesting user when terminal copying
+ * is enabled. The caller must first check the requesting user's copy and
+ * read-only restrictions. Only a sole owner may reposition the viewport.
+ *
+ * The terminal-screen pipe returns visible rows. The terminal-history pipe
+ * returns retained rows, up to 8 MiB including the header. A terminal-find:
+ * pipe followed by a decimal row identifier requests the resulting screen.
+ *
+ * The first line contains seven space-separated decimal fields in order.
+ * These are the margin, cell width and height in pixels, truncation flag,
+ * first returned row, first visible row and navigation restriction flag.
+ * Row identifiers wrap modulo 2^32. Each remaining line starts with '+' if
+ * it wraps into the next line or '-' otherwise. A tab represents a wide
+ * character continuation cell. All lines are UTF-8 and terminated by LF.
+ *
+ * @param term
+ *     The terminal processing the request.
+ *
+ * @param user
+ *     The user requesting terminal data.
+ *
+ * @param request
+ *     The incoming pipe used to report errors.
+ *
+ * @param name
+ *     The requested screen, history or find pipe name.
+ *
+ * @return
+ *     Zero if the response or error acknowledgement was sent successfully,
+ *     or nonzero on a protocol or socket error.
+ */
+int guac_terminal_history(guac_terminal* term, guac_user* user,
+        guac_stream* request, const char* name);
+
 #endif

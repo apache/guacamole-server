@@ -40,6 +40,7 @@ test_terminal_SOURCES =            \
     selection-point/enclose-text.c \
     selection-point/point-after.c  \
     selection-point/rounding.c     \
+    terminal-history.c             \
     window-title.c
 
 test_terminal_CFLAGS =      \

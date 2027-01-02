@@ -170,6 +170,9 @@ struct guac_terminal {
      */
     int scroll_offset;
 
+    /** Logical row number at the live top, independent of the viewport. */
+    unsigned int history_origin;
+
     /**
      * The maximum number of rows to allow within the terminal buffer. Note
      * that while this value is traditionally referred to as the scrollback

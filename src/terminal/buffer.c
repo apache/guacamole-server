@@ -180,7 +180,8 @@ static guac_terminal_buffer_row* guac_terminal_buffer_get_row(guac_terminal_buff
         return NULL;
 
     /* Normalize row index into a scrollback buffer index */
-    unsigned int index = (buffer->top + row) % buffer->available;
+    unsigned int index = (buffer->top + buffer->available + row)
+            % buffer->available;
     return &(buffer->rows[index]);
 
 }
@@ -454,7 +455,10 @@ void guac_terminal_buffer_scroll_down(guac_terminal_buffer* buffer, int amount) 
     if (amount <= 0)
         return;
 
-    buffer->top = (buffer->top - amount) % buffer->available;
+    /* Reduce before subtracting to avoid unsigned underflow. */
+    unsigned int offset = amount % buffer->available;
+    buffer->top = (buffer->top + buffer->available - offset)
+            % buffer->available;
 
 }
 

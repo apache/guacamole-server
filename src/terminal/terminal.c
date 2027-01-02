@@ -52,6 +52,7 @@
 #include <guacamole/string.h>
 #include <guacamole/thread.h>
 #include <guacamole/timestamp.h>
+#include <guacamole/unicode.h>
 #include <guacamole/user.h>
 
 /*
@@ -279,6 +280,7 @@ void guac_terminal_reset(guac_terminal* term) {
     guac_terminal_buffer_reset(term->current_buffer);
     term->scroll_start = 0;
     term->scroll_end = term->term_height - 1;
+    term->history_origin = 0;
     term->scroll_offset = 0;
 
     /* Reset scrollbar bounds */
@@ -1013,6 +1015,7 @@ void guac_terminal_scroll_up(guac_terminal* term,
 
         /* Advance and increase buffer length by scroll amount */
         guac_terminal_buffer_scroll_up(term->current_buffer, amount, true);
+        term->history_origin += amount;
 
         /* Reset scrollbar bounds */
         guac_terminal_scrollbar_set_bounds(term->scrollbar,
@@ -1179,6 +1182,10 @@ void guac_terminal_scroll_display_down(guac_terminal* terminal,
     terminal->scroll_offset -= scroll_amount;
     guac_terminal_scrollbar_set_value(terminal->scrollbar, -terminal->scroll_offset);
 
+    /* Returning from distant search results only requires one screen. */
+    if (scroll_amount > terminal->term_height)
+        scroll_amount = terminal->term_height;
+
     /* Get row range */
     end_row   = terminal->term_height - terminal->scroll_offset - 1;
     start_row = end_row - scroll_amount + 1;
@@ -1241,6 +1248,10 @@ void guac_terminal_scroll_display_up(guac_terminal* terminal,
     /* Advance by scroll amount */
     terminal->scroll_offset += scroll_amount;
     guac_terminal_scrollbar_set_value(terminal->scrollbar, -terminal->scroll_offset);
+
+    /* Avoid drawing rows below the viewport on large jumps. */
+    if (scroll_amount > terminal->term_height)
+        scroll_amount = terminal->term_height;
 
     /* Get row range */
     start_row = -terminal->scroll_offset;
@@ -1403,6 +1414,7 @@ static void __guac_terminal_resize(guac_terminal* term, int width, int height) {
 
             /* Update buffer top and cursor row based on shift */
             guac_terminal_buffer_scroll_up(term->current_buffer, shift_amount, false);
+            term->history_origin += shift_amount;
             term->cursor_row  -= shift_amount;
             if (term->visible_cursor_row != -1)
                 term->visible_cursor_row -= shift_amount;
@@ -1438,6 +1450,7 @@ static void __guac_terminal_resize(guac_terminal* term, int width, int height) {
 
             /* Update buffer top and cursor row based on shift */
             guac_terminal_buffer_scroll_down(term->current_buffer, shift_amount);
+            term->history_origin -= shift_amount;
             term->cursor_row  += shift_amount;
             if (term->visible_cursor_row != -1)
                 term->visible_cursor_row += shift_amount;
@@ -3261,4 +3274,220 @@ void guac_terminal_redraw_default_layer(guac_terminal* terminal) {
     __guac_terminal_redraw_rect(terminal, 0, 0,
             terminal->term_height - 1,
             terminal->term_width - 1);
+}
+
+/**
+ * Serialize a terminal row with a wrap marker and a trailing newline. A tab
+ * marks a wide character continuation cell.
+ *
+ * @param term
+ *     The terminal processing the request.
+ *
+ * @param row
+ *     The row index within the active buffer.
+ *
+ * @param out
+ *     Destination with room for the encoded row, marker and newline.
+ *
+ * @return
+ *     The number of bytes written.
+ */
+static int history_row(guac_terminal* term, int row, char* out) {
+    guac_terminal_char* cells = NULL;
+    bool wrap = false;
+    int count = guac_terminal_buffer_get_columns(term->current_buffer,
+            &cells, &wrap, row);
+    if (count > GUAC_TERMINAL_MAX_COLUMNS)
+        count = GUAC_TERMINAL_MAX_COLUMNS;
+    while (count && !cells[count-1].value)
+        count--;
+
+    int n = 0;
+    out[n++] = wrap ? '+' : '-';
+    for (int i = 0; i < count; i++) {
+        int c = cells[i].value;
+        if (c == GUAC_CHAR_CONTINUATION)
+            out[n++] = '\t';
+        else if (c < 32 || c > 0x10FFFF)
+            out[n++] = ' ';
+        else
+            n += guac_utf8_write(c, out+n, 4);
+    }
+    out[n++] = '\n';
+    return n;
+}
+
+/**
+ * Count the active viewers while the client holds the user list lock.
+ *
+ * @param user
+ *     The active viewer being counted.
+ *
+ * @param data
+ *     Pointer to the number of viewers counted so far.
+ *
+ * @return
+ *     NULL, as no result is required for individual viewers.
+ */
+static void* count_history_viewer(guac_user* user, void* data) {
+    (*(int*) data)++;
+    return NULL;
+}
+
+/**
+ * Capture the most recent rows within the size limit. Release the terminal
+ * lock before returning the data for transmission.
+ *
+ * @param term
+ *     The terminal processing the request.
+ *
+ * @param name
+ *     The pipe name selecting the screen, history or a scroll target.
+ *
+ * @param shared
+ *     Whether the viewport must remain unchanged for other viewers.
+ *
+ * @param size
+ *     Receives the number of bytes in the snapshot.
+ *
+ * @return
+ *     The snapshot buffer, which the caller must release with
+ *     guac_mem_free().
+ */
+static char* history_snapshot(guac_terminal* term, const char* name,
+        bool shared, int* size) {
+    const int limit = 8 * 1024 * 1024;
+    int capacity = 65536;
+    char* buffer = guac_mem_alloc(capacity);
+    int length = 0;
+    guac_terminal_lock(term);
+    bool screen = strcmp(name, "terminal-history") != 0;
+    if (!shared && !strncmp(name, "terminal-find:", 14)) {
+        const char* id = name + 14;
+        unsigned int anchor = (unsigned int) strtoul(id, NULL, 10);
+        unsigned int above = term->history_origin - anchor;
+        int available = guac_terminal_get_available_scroll(term);
+        if (available < 0)
+            available = 0;
+        /* Unsigned subtraction also handles rollover of the row counter. */
+        if (above <= (unsigned int) available
+                || anchor - term->history_origin
+                        < (unsigned int) term->term_height) {
+            int row = above <= (unsigned int) available
+                    ? -(int) above : (int) (anchor - term->history_origin);
+            int offset = term->term_height / 2 - row;
+            if (offset < 0)
+                offset = 0;
+            if (offset > available)
+                offset = available;
+            if (offset != term->scroll_offset) {
+                term->scroll_offset = offset;
+                guac_terminal_scrollbar_set_value(term->scrollbar, -offset);
+                __guac_terminal_redraw_rect(term, 0, 0,
+                        term->term_height-1, term->term_width-1);
+                guac_terminal_notify(term);
+            }
+        }
+    }
+    int first = screen ? -term->scroll_offset
+            : -guac_terminal_get_available_scroll(term);
+    if (first > 0)
+        first = 0;
+    int row = term->term_height - (screen ? term->scroll_offset : 0);
+    while (row > first) {
+        char line[4 * GUAC_TERMINAL_MAX_COLUMNS + 2];
+        int bytes = history_row(term, row-1, line);
+        if (length + bytes + 128 > capacity) {
+            if (capacity == limit)
+                break;
+            char* expanded = guac_mem_alloc(capacity * 2);
+            memcpy(expanded + capacity * 2 - length,
+                    buffer + capacity - length, length);
+            guac_mem_free(buffer);
+            buffer = expanded;
+            capacity *= 2;
+        }
+        length += bytes;
+        memcpy(buffer + capacity - length, line, bytes);
+        row--;
+    }
+    char header[128];
+    int bytes = snprintf(header, sizeof(header), "%d %d %d %d %u %u %d\n",
+            term->display->margin, term->display->char_width,
+            term->display->char_height, row > first, term->history_origin + row,
+            term->history_origin - term->scroll_offset, shared);
+    guac_terminal_unlock(term);
+    length += bytes;
+    memcpy(buffer + capacity - length, header, bytes);
+    memmove(buffer, buffer + capacity - length, length);
+    *size = length;
+    return buffer;
+}
+
+/**
+ * Send a bounded text snapshot to the requesting user when terminal copying
+ * is enabled. A find request may also reposition the viewport.
+ *
+ * @param term
+ *     The terminal processing the request.
+ *
+ * @param user
+ *     The user requesting terminal data.
+ *
+ * @param request
+ *     The incoming pipe used to report errors.
+ *
+ * @param name
+ *     The requested screen, history or find pipe name.
+ *
+ * @return
+ *     Zero if the response or error acknowledgement was sent successfully,
+ *     or nonzero on a protocol or socket error.
+ */
+int guac_terminal_history(guac_terminal* term, guac_user* user,
+        guac_stream* request, const char* name) {
+    if (!term || term->disable_copy || !term->started) {
+        guac_protocol_send_ack(user->socket, request, "History unavailable",
+                GUAC_PROTOCOL_STATUS_UNSUPPORTED);
+        return guac_socket_flush(user->socket);
+    }
+    /* Row identifiers are unsigned 32-bit decimal numbers. */
+    if (!strncmp(name, "terminal-find:", 14)) {
+        const char* id = name + 14;
+        if (!*id || strlen(id) > 10 || strspn(id, "0123456789") != strlen(id)
+                || strtoull(id, NULL, 10) > UINT32_MAX) {
+            guac_protocol_send_ack(user->socket, request,
+                    "Invalid terminal row",
+                    GUAC_PROTOCOL_STATUS_CLIENT_BAD_REQUEST);
+            return guac_socket_flush(user->socket);
+        }
+    }
+
+    guac_stream* stream = guac_user_alloc_stream(user);
+    if (!stream) {
+        guac_protocol_send_ack(user->socket, request,
+                "No output stream available",
+                GUAC_PROTOCOL_STATUS_SERVER_BUSY);
+        return guac_socket_flush(user->socket);
+    }
+
+    int length;
+
+    /* The terminal scroll offset is shared by all connected displays. */
+    int viewers = 0;
+    guac_client_foreach_user(user->client, count_history_viewer, &viewers);
+    char* data = history_snapshot(term, name,
+            viewers > 1 || !user->owner, &length);
+    int result = guac_protocol_send_pipe(user->socket, stream,
+            "text/plain", name);
+    for (int offset = 0; !result && offset < length; offset += 4096) {
+        int remaining = length - offset;
+        result = guac_protocol_send_blob(user->socket, stream, data + offset,
+                remaining < 4096 ? remaining : 4096);
+    }
+    guac_mem_free(data);
+    if (!result)
+        result = guac_protocol_send_end(user->socket, stream);
+    guac_user_free_stream(user, stream);
+    return result || guac_socket_flush(user->socket);
 }
