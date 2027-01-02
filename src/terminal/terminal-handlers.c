@@ -1579,12 +1579,43 @@ int guac_terminal_xterm_palette(guac_terminal* term, unsigned char c) {
 
 }
 
+/**
+ * Handles the byte following ESC within an unsupported OSC sequence.
+ * A backslash completes the two-byte string terminator. Otherwise the
+ * sequence continues, including when another ESC begins a new terminator.
+ *
+ * @param term
+ *     The terminal receiving the sequence.
+ *
+ * @param c
+ *     The byte following ESC.
+ *
+ * @return
+ *     Zero on success, or a non-zero value if handling the byte failed.
+ */
+static int guac_terminal_unknown_osc_escape(guac_terminal* term,
+        unsigned char c) {
+
+    if (c != '\\')
+        return guac_terminal_unknown_osc(term, c);
+
+    term->char_handler = guac_terminal_echo;
+    return 0;
+
+}
+
 int guac_terminal_unknown_osc(guac_terminal* term, unsigned char c) {
-    /* Stop on ECMA-48 ST (String Terminator) */
-    if (c == 0x9C || c == 0x5C || c == 0x07)
+
+    /* Only BEL, ST, and ESC followed by a backslash end the string. */
+    if (c == 0x07 || c == 0x9C)
         term->char_handler = guac_terminal_echo;
+    else if (c == 0x1B)
+        term->char_handler = guac_terminal_unknown_osc_escape;
+    else
+        term->char_handler = guac_terminal_unknown_osc;
 
     return 0;
+
 }
 
 int guac_terminal_osc(guac_terminal* term, unsigned char c) {
