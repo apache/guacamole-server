@@ -23,6 +23,50 @@
 #include <guacamole/user.h>
 #include <rfb/rfbclient.h>
 #include <rfb/rfbproto.h>
+#include <stdint.h>
+#include <string.h>
+
+/**
+ * Converts a native-endian pixel from one of the formats selected by
+ * guac_vnc_set_pixel_format() to RGB. Low bits are zero-filled to preserve
+ * the original channel scaling. The caller supplies the alpha channel.
+ *
+ * @param pixel
+ *     The first byte of the pixel, which need not be aligned.
+ *
+ * @param bytes
+ *     The size of a pixel in bytes (1, 2, or 4).
+ *
+ * @param swap
+ *     Non-zero if the red and blue channels should be exchanged.
+ *
+ * @return
+ *     The converted pixel with the high byte cleared.
+ */
+static inline uint32_t guac_vnc_pixel_rgb(const unsigned char* pixel,
+        int bytes, int swap) {
+
+    uint32_t rgb;
+    if (bytes == 4) {
+        memcpy(&rgb, pixel, sizeof(rgb));
+        rgb &= 0xFFFFFF;
+    }
+    else if (bytes == 2) {
+        uint16_t value;
+        memcpy(&value, pixel, sizeof(value));
+        rgb = ((value & 0xF800U) << 8) | ((value & 0x07E0U) << 5)
+                | ((value & 0x001FU) << 3);
+    }
+    else
+        rgb = ((*pixel & 0x07U) << 21) | ((*pixel & 0x38U) << 10)
+                | (*pixel & 0xC0U);
+
+    if (swap)
+        return ((rgb & 0xFF) << 16) | (rgb & 0xFF00) | (rgb >> 16);
+
+    return rgb;
+
+}
 
 /**
  * Callback invoked by libVNCServer when it receives a new binary image data
